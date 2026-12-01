@@ -1,0 +1,414 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "DataGEMS Chat Orchestrator",
+    "description": "\nAnswers a user's question from the datasets that cross-dataset discovery found, and\nfrom the passages it returned, as a **Markdown** reply. Runs after intent\ndisambiguation has classified the input as a question.\n\n**Status:** scaffold. Dataset profiles are read from DMM for real; the answer is a mock.\n",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/answer": {
+      "post": {
+        "tags": [
+          "Answer"
+        ],
+        "summary": "Answer a question from the datasets discovery found",
+        "description": "Answer the user's question from the datasets cross-dataset discovery found, and\nfrom the passages it returned, if any.\n\nCalled after intent disambiguation has classified the input as a `question`.\nEach dataset's profile is read from DMM with the caller's token, so only datasets\nthe caller may see are used; the others show up as failed `load_profile` steps.\n\n**For now the answer is a mock** (`mode: \"mock\"`): the profiles are loaded for\nreal, the Markdown answer is canned.",
+        "operationId": "answer_question_api_v1_answer_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "description": "The caller does not have a required role"
+          },
+          "422": {
+            "description": "Invalid request body"
+          },
+          "503": {
+            "description": "The identity provider could not be reached"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/monitoring/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Readiness",
+        "description": "Readiness probe. Does not depend on SCAYLE or DMM, so that an outage of either\ndoes not take the pod out of the Service.",
+        "operationId": "readiness_monitoring_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Readiness Monitoring Ready Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/monitoring/health-check": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Check Health",
+        "description": "Report whether SCAYLE is reachable with the configured model listed, and whether\nDMM answers.\n\nAlways returns HTTP 200 from a live pod; a problem shows up as `status: degraded`.\n\n```json\n{\n    \"status\": \"healthy\",\n    \"version\": \"0.1.0\",\n    \"scayle\": {\"status\": \"healthy\", \"model\": \"qwen3.8-flash-next\", \"model_available\": true},\n    \"dmm\": {\"status\": \"healthy\", \"message\": \"API V1 is running (version: 0.4.7)\"}\n}\n```",
+        "operationId": "check_health_monitoring_health_check_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Check Health Monitoring Health Check Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Read Root",
+        "description": "Liveness probe.",
+        "operationId": "read_root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Read Root  Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AgentStep": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "e.g. load_profile, chunk_qa, tabular_qa, final_answer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StepStatus"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail",
+            "description": "Short, user-safe explanation."
+          },
+          "latency_ms": {
+            "type": "integer",
+            "title": "Latency Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "status",
+          "latency_ms"
+        ],
+        "title": "AgentStep",
+        "description": "One thing the agent did: loading a profile, calling a tool, writing the answer."
+      },
+      "AnswerRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Question",
+            "description": "The user's question."
+          },
+          "dataset_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Dataset Ids",
+            "description": "Datasets cross-dataset discovery found for the question."
+          },
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/Chunk"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Chunks",
+            "description": "Passages cross-dataset discovery found, when it returned any."
+          }
+        },
+        "type": "object",
+        "required": [
+          "question",
+          "dataset_ids"
+        ],
+        "title": "AnswerRequest",
+        "examples": [
+          {
+            "dataset_ids": [
+              "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f"
+            ],
+            "question": "What was the mean temperature in Athens in 2020?"
+          },
+          {
+            "chunks": [
+              {
+                "content": "Students work in pairs on worked examples...",
+                "dataset_id": "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f",
+                "object_id": "38d53b0e-c88f-4509-aeea-f9cfa189eab2",
+                "similarity": 0.82
+              }
+            ],
+            "dataset_ids": [
+              "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f"
+            ],
+            "question": "Which teaching methods does the course recommend?"
+          }
+        ]
+      },
+      "AnswerResponse": {
+        "properties": {
+          "answer": {
+            "type": "string",
+            "title": "Answer",
+            "description": "The reply, in Markdown."
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "array",
+            "title": "Sources",
+            "description": "Datasets (and objects) the answer draws on."
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/AgentStep"
+            },
+            "type": "array",
+            "title": "Steps",
+            "description": "What the agent did, in order."
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode",
+            "description": "How the answer was produced. 'mock' for now."
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model",
+            "description": "The LLM that wrote the answer; null for mocks."
+          }
+        },
+        "type": "object",
+        "required": [
+          "answer",
+          "sources",
+          "steps",
+          "mode",
+          "model"
+        ],
+        "title": "AnswerResponse",
+        "examples": [
+          {
+            "answer": "**Mock answer.** ...",
+            "mode": "mock",
+            "sources": [
+              {
+                "dataset_id": "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f",
+                "name": "Athens weather"
+              }
+            ],
+            "steps": [
+              {
+                "action": "load_profile",
+                "dataset_id": "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f",
+                "latency_ms": 180,
+                "status": "ok"
+              }
+            ]
+          }
+        ]
+      },
+      "Chunk": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Content"
+          },
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "object_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Id",
+            "description": "The FileObject or record the text is from."
+          },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content",
+          "dataset_id"
+        ],
+        "title": "Chunk",
+        "description": "A passage cross-dataset discovery found. Same fields as its search results."
+      },
+      "Source": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "object_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "Source"
+      },
+      "StepStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "failed"
+        ],
+        "title": "StepStatus"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}
