@@ -173,6 +173,11 @@ def test_liveness_and_readiness(client):
     assert client.get("/monitoring/ready").json() == {"status": "ready"}
 
 
+def test_root_and_health_check_report_the_release(client):
+    assert client.get("/").json()["version"] == "v1.0.0"
+    assert client.get("/monitoring/health-check").json()["version"] == "v1.0.0"
+
+
 def test_health_check_reports_healthy(client):
     body = client.get("/monitoring/health-check").json()
 
@@ -198,7 +203,9 @@ def test_health_check_reports_unreachable_scayle(client, fake_llm):
 
     assert response.status_code == 200
     assert response.json()["status"] == "degraded"
-    assert "cannot connect" in response.json()["scayle"]["message"]
+    # The public endpoint does not echo the cause (it may name hosts); the log has it
+    assert "cannot connect" not in response.json()["scayle"]["message"]
+    assert "unreachable" in response.json()["scayle"]["message"]
 
 
 def test_health_check_reports_unreachable_dmm(client, fake_dmm):
@@ -209,7 +216,8 @@ def test_health_check_reports_unreachable_dmm(client, fake_dmm):
     assert response.status_code == 200
     assert response.json()["status"] == "degraded"
     assert response.json()["scayle"]["status"] == "healthy"
-    assert "connection refused" in response.json()["dmm"]["message"]
+    assert "connection refused" not in response.json()["dmm"]["message"]
+    assert "unreachable" in response.json()["dmm"]["message"]
 
 
 def test_openapi_and_swagger_are_served(client):
@@ -227,4 +235,28 @@ def test_health_check_reports_unreachable_cdd(client, fake_cdd):
     assert response.status_code == 200
     assert response.json()["status"] == "degraded"
     assert response.json()["dmm"]["status"] == "healthy"
-    assert "connection refused" in response.json()["cdd"]["message"]
+    assert "connection refused" not in response.json()["cdd"]["message"]
+    assert "unreachable" in response.json()["cdd"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "missing"),
+    [
+        ({"dmm_base_url": ""}, "DMM_BASE_URL"),
+        ({"cdd_base_url": ""}, "CDD_BASE_URL"),
+        ({"enable_auth": True, "oidc_issuer": ""}, "OIDC_ISSUER"),
+        ({"enable_auth": True, "gateway_api_url": ""}, "GATEWAY_API_URL"),
+    ],
+)
+def test_the_service_does_not_start_without_a_required_setting(overrides, missing):
+    from fastapi.testclient import TestClient
+
+    from chat_orchestrator.main import create_app
+
+    from .conftest import FakeCdd, FakeDmm, FakeLLM, make_settings
+
+    app = create_app(
+        settings=make_settings(**overrides), llm=FakeLLM(), dmm=FakeDmm(), passage_search=FakeCdd()
+    )
+    with pytest.raises(RuntimeError, match=missing), TestClient(app):
+        pass

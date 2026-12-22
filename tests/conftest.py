@@ -1,11 +1,12 @@
 import json
 from dataclasses import replace
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
-from chat_orchestrator.clients import CddError, DmmError
+from chat_orchestrator.clients import CddError, DmmError, GatewayError
 from chat_orchestrator.config import Settings
 from chat_orchestrator.main import create_app
 
@@ -27,6 +28,8 @@ BASE_SETTINGS = Settings(
     oidc_issuer="https://idp.test/oauth/realms/dev",
     oidc_audience=None,
     oidc_verify_ssl=True,
+    gateway_api_url="https://gateway.test/gw",
+    cdd_base_url="https://cdd.test",
 )
 
 DATASET_A = "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f"
@@ -84,6 +87,29 @@ class FakeDmm:
         if self.ping_error is not None:
             raise self.ping_error
         return "API V1 is running (version: test)"
+
+
+class FakeGateway:
+    """Stands in for GatewayClient: the caller's context roles per dataset id (str)."""
+
+    def __init__(self, grants: dict[str, list[str]] | None = None):
+        self.grants = (
+            {DATASET_A: ["dg_ds-browse", "dg_ds-search"], DATASET_B: ["dg_ds-power-search"]}
+            if grants is None
+            else grants
+        )
+        self.error: GatewayError | None = None
+        self.calls: list[dict] = []
+
+    async def dataset_grants(self, dataset_ids, token) -> dict:
+        ids = [str(d) for d in dataset_ids]
+        self.calls.append({"dataset_ids": ids, "token": token})
+        if self.error is not None:
+            raise self.error
+        return {UUID(d): set(self.grants[d]) for d in ids if d in self.grants}
+
+    async def aclose(self) -> None:
+        pass
 
 
 class FakeCdd:

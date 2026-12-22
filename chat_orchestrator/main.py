@@ -6,11 +6,11 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI, Request, Response
 
-from chat_orchestrator import __version__
+from chat_orchestrator import APP_VERSION, __version__
 from chat_orchestrator.agent import AnswerAgent, ChatModel
 from chat_orchestrator.agent.tools import default_tools
 from chat_orchestrator.auth import TokenVerifier
-from chat_orchestrator.clients import CddClient, DmmClient
+from chat_orchestrator.clients import CddClient, DmmClient, GatewayClient
 from chat_orchestrator.config import Settings, get_settings
 from chat_orchestrator.errors import install_error_handlers, internal_error_response
 from chat_orchestrator.llm import ScayleClient
@@ -70,9 +70,11 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     passage_search: PassageSearch | None = None,
     table_store: TableStore | None = None,
+    gateway: GatewayClient | None = None,
 ) -> FastAPI:
     """The service. The clients default to the real ones built from ``settings``; tests
-    and local runs pass stand-ins (a model, profiles, passage search, table store)."""
+    and local runs pass stand-ins (a model, profiles, passage search, table store,
+    dataset grants)."""
     settings = settings or get_settings()
     setup_logging(json_logs=settings.log_json, log_level=settings.log_level)
 
@@ -96,6 +98,12 @@ def create_app(
             verify_ssl=settings.cdd_verify_ssl,
             timeout=settings.cdd_timeout,
             search_mode=settings.cdd_search_mode,
+        )
+    if gateway is None:
+        gateway = GatewayClient(
+            base_url=settings.gateway_api_url,
+            verify_ssl=settings.gateway_verify_ssl,
+            timeout=settings.gateway_timeout,
         )
     if table_store is None:
         table_store = TableStore(
@@ -134,14 +142,21 @@ def create_app(
         time_budget=settings.agent_time_budget,
         max_tokens=settings.agent_max_tokens,
     )
-    if settings.enable_auth and token_verifier is None:
+    if settings.enable_auth and token_verifier is None and settings.oidc_issuer:
         token_verifier = TokenVerifier.from_settings(settings)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        missing = settings.missing()
+        if missing:
+            # Fails the startup: a deployment without these must not serve requests
+            raise RuntimeError(
+                f"Missing settings: {', '.join(missing)} "
+                "(ENABLE_AUTH=false drops OIDC_ISSUER and GATEWAY_API_URL, for local runs only)"
+            )
         logger.info(
             "Starting Chat Orchestrator",
-            version=__version__,
+            version=APP_VERSION,
             root_path=settings.base_url,
             model=settings.agent_model,
             profiles=type(dmm).__name__,
@@ -150,8 +165,13 @@ def create_app(
             data_root=settings.data_root,
             auth=settings.enable_auth,
         )
+        if not settings.enable_auth:
+            logger.warning(
+                "ENABLE_AUTH is off: tokens and dataset grants are not checked. "
+                "Use this for local runs only."
+            )
         yield
-        for client in (llm, dmm, passage_search):
+        for client in (llm, dmm, passage_search, gateway):
             close = getattr(client, "aclose", None)
             if close is not None:
                 await close()
@@ -170,6 +190,7 @@ def create_app(
     app.state.llm = llm
     app.state.dmm = dmm
     app.state.passage_search = passage_search
+    app.state.gateway = gateway
     app.state.agent = agent
     app.state.token_verifier = token_verifier
 
@@ -181,7 +202,7 @@ def create_app(
     @app.get("/", tags=["Health"])
     async def read_root() -> dict:
         """Liveness probe."""
-        return {"service": "dg-chat-orchestrator", "version": __version__}
+        return {"service": "dg-chat-orchestrator", "version": APP_VERSION}
 
     return app
 

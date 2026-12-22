@@ -1,5 +1,9 @@
 FROM python:3.11-slim-bookworm
 
+# The release tag and commit, reported by /monitoring/health-check (set by docker-publish.yml)
+ARG APP_VERSION=""
+ARG APP_COMMIT=""
+
 COPY --from=ghcr.io/astral-sh/uv:0.6.8 /uv /bin/uv
 
 ENV PYTHONUNBUFFERED=1 \
@@ -26,7 +30,9 @@ RUN useradd --system --uid 10001 --no-create-home app
 USER 10001
 
 ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH=/app
+    PYTHONPATH=/app \
+    APP_VERSION=${APP_VERSION} \
+    APP_COMMIT=${APP_COMMIT}
 EXPOSE 8000
 
 CMD ["uvicorn", "chat_orchestrator.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

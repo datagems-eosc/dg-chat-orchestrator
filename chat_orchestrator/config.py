@@ -41,6 +41,12 @@ class Settings:
     oidc_audience: str | None
     oidc_verify_ssl: bool
 
+    # The Gateway API, where the caller's dataset context grants are read
+    # (e.g. https://datagems-dev.scayle.es/gw). Required when authentication is on.
+    gateway_api_url: str = ""
+    gateway_verify_ssl: bool = True
+    gateway_timeout: float = 15.0
+
     data_root: str = "/s3"
     table_work_dir: str = str(Path(tempfile.gettempdir()) / "dg-chat-orchestrator-tables")
     max_table_file_mb: int = 300
@@ -50,7 +56,7 @@ class Settings:
     duckdb_extension_dir: str | None = None
 
     # text_qa searches cross-dataset discovery (CDD) for its question
-    cdd_base_url: str = "https://datagems-dev.scayle.es/cross-dataset-discovery"
+    cdd_base_url: str = ""
     cdd_verify_ssl: bool = True
     cdd_timeout: float = 30.0
     cdd_search_mode: str = "sparse"
@@ -70,6 +76,14 @@ class Settings:
         if not 1 <= self.cdd_top_k <= 100:
             raise ValueError(f"CDD_TOP_K must be between 1 and 100, not {self.cdd_top_k}")
 
+    def missing(self) -> list[str]:
+        """The settings the service cannot run without, when they are empty."""
+        required = {"DMM_BASE_URL": self.dmm_base_url, "CDD_BASE_URL": self.cdd_base_url}
+        if self.enable_auth:
+            required["OIDC_ISSUER"] = self.oidc_issuer
+            required["GATEWAY_API_URL"] = self.gateway_api_url
+        return [name for name, value in required.items() if not value]
+
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
@@ -82,16 +96,21 @@ class Settings:
             scayle_verify_ssl=_env_bool("SCAYLE_VERIFY_SSL", True),
             scayle_timeout=float(_env("SCAYLE_TIMEOUT", "60")),
             agent_model=_env("AGENT_MODEL", "qwen3.8-flash-next"),
-            dmm_base_url=_env("DMM_BASE_URL", "https://datagems-dev.scayle.es/dmm"),
+            # No default for the hosts below: they differ per environment
+            dmm_base_url=_env("DMM_BASE_URL"),
             dmm_verify_ssl=_env_bool("DMM_VERIFY_SSL", True),
             dmm_timeout=float(_env("DMM_TIMEOUT", "30")),
             # Empty asks DMM for the raw MoMa graph
             dmm_profile_format=os.environ.get("DMM_PROFILE_FORMAT", "croissant").strip() or None,
-            enable_auth=_env_bool("ENABLE_AUTH", False),
-            oidc_issuer=_env("OIDC_ISSUER", "https://datagems-dev.scayle.es/oauth/realms/dev"),
+            # On unless switched off explicitly, for local runs
+            enable_auth=_env_bool("ENABLE_AUTH", True),
+            oidc_issuer=_env("OIDC_ISSUER"),
             # Set to an empty string to skip the audience check
             oidc_audience=os.environ.get("OIDC_AUDIENCE", "dg-chat-orchestrator").strip() or None,
             oidc_verify_ssl=_env_bool("OIDC_VERIFY_SSL", True),
+            gateway_api_url=_env("GATEWAY_API_URL"),
+            gateway_verify_ssl=_env_bool("GATEWAY_VERIFY_SSL", True),
+            gateway_timeout=float(_env("GATEWAY_TIMEOUT", "15")),
             data_root=_env("DATA_ROOT", "/s3"),
             table_work_dir=_env("TABLE_WORK_DIR")
             or str(Path(tempfile.gettempdir()) / "dg-chat-orchestrator-tables"),
@@ -99,9 +118,7 @@ class Settings:
             database_user=_env("DATABASE_USER") or None,
             database_password=_env("DATABASE_PASSWORD") or None,
             duckdb_extension_dir=_env("DUCKDB_EXTENSION_DIR") or None,
-            cdd_base_url=_env(
-                "CDD_BASE_URL", "https://datagems-dev.scayle.es/cross-dataset-discovery"
-            ),
+            cdd_base_url=_env("CDD_BASE_URL"),
             cdd_verify_ssl=_env_bool("CDD_VERIFY_SSL", True),
             cdd_timeout=float(_env("CDD_TIMEOUT", "30")),
             cdd_search_mode=_env("CDD_SEARCH_MODE", "sparse").lower(),

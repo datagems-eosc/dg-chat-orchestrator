@@ -10,7 +10,14 @@ env:
   IMAGE_NAME: datagems-eosc/dg-chat-orchestrator
 
 jobs:
+  # The release's tests: the image is only built and pushed when they pass.
+  tests:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+
   build-and-push:
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -41,5 +48,57 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          build-args: |
+            APP_VERSION=${{ github.ref_name }}
+            APP_COMMIT=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # GitHub Release for the tag: the CHANGELOG.md section, the commits since the previous
+  # tag (scripts/release_notes.sh) and the issues of the milestone named like the tag
+  # (open ones too: issues are closed once the release is verified in dev).
+  release:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: read
+
+    steps:
+      - name: Checkout repository with full history and tags
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          scripts/release_notes.sh "$TAG" > release-notes.md
+          issues="$(gh issue list --milestone "$TAG" --state all --limit 200 \
+            --json number,title --jq '.[] | "- #\(.number) \(.title)"' 2>/dev/null || true)"
+          if [ -n "$issues" ]; then
+            { echo; echo "### Issues (milestone ${TAG})"; echo; echo "$issues"; } >> release-notes.md
+          fi
+          {
+            echo
+            echo "### Image"
+            echo
+            echo "- \`${REGISTRY}/${IMAGE_NAME}:${TAG}\`"
+          } >> release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A release written by hand keeps its notes; only an empty one is filled.
+            if [ -z "$(gh release view "$TAG" --json body --jq .body)" ]; then
+              gh release edit "$TAG" --notes-file release-notes.md
+            fi
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md --verify-tag
+          fi

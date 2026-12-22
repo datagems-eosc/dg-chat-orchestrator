@@ -16,9 +16,10 @@ The response is an `execution` section with typed outputs, as agreed in dg-app-u
 `markdown` answer, plus `errors` for datasets that could not be read. Failures use the DataGEMS common error
 format (dg-feature-tracking#9).
 
-> **Status: prototype.** An LLM agent on SCAYLE answers from the selected datasets: it
-> reads their profiles from DMM, plans, and answers with two tools, `tabular_qa` (SQL
-> over a dataset's tables) and `text_qa` (passages from cross-dataset discovery).
+> **Status: v1.0.0, first release.** An LLM agent on SCAYLE answers from the selected
+> datasets: it keeps those the caller may search, reads their profiles from DMM, plans,
+> and answers with two tools, `tabular_qa` (SQL over a dataset's tables) and `text_qa`
+> (passages from cross-dataset discovery). Changes per version: [CHANGELOG.md](CHANGELOG.md).
 
 **Documentation:** <https://datagems-eosc.github.io/dg-chat-orchestrator/> (sources in
 [docs/](docs/)). The [Architecture](docs/docs/architecture.md) page describes the planned
@@ -35,8 +36,10 @@ decides whether to call another tool or write the final answer. The tools are:
 | `text_qa` | the text of one dataset: CDD is searched for exactly the question `text_qa` is asked, in that dataset, and it answers only from the passages found; a dataset with only tables is refused, pointing the agent to `tabular_qa` | prototype |
 | `tabular_qa` | one or more tables of one dataset, files (CSV, TSV, Parquet, JSON) or tables of its PostgreSQL database, plus earlier results (r1, r2 …) from any dataset, joined in one read-only SQL query | prototype |
 
-Profiles come from DMM (`GET /api/v1/dataset/get/{id}`), read with the **caller's
-token**, so the agent only sees datasets the user may see.
+A selected dataset is used only when the caller holds `dg_ds-search` or
+`dg_ds-power-search` on it, read from the Gateway with the caller's token (callers with
+`dg_admin` or `dg_system` are not checked). Profiles then come from DMM
+(`GET /api/v1/dataset/get/{id}`), read with the same token.
 
 ## Run locally
 
@@ -44,7 +47,8 @@ Needs [uv](https://docs.astral.sh/uv/) and the SCAYLE dev VPN.
 
 ```bash
 make install
-cp .env.example .env      # fill in SCAYLE_USERNAME / SCAYLE_PASSWORD, no quotes
+cp .env.example .env      # fill in SCAYLE_USERNAME / SCAYLE_PASSWORD, no quotes;
+                          # ENABLE_AUTH=false there skips the token and grant checks
 make run                  # http://localhost:8000/swagger
 ```
 
@@ -56,9 +60,15 @@ curl -s localhost:8000/api/v1/answer \
        "datasetIds": ["<dataset id>"]}'
 ```
 
-With `ENABLE_AUTH=false` the token is not checked, but it is still forwarded to DMM,
-which needs it. `$TOKEN` must be a dev AAI access token with DMM's audience
-(`data-model-management-api`).
+With `ENABLE_AUTH=false` the token and the dataset grants are not checked, but the
+token is still forwarded to DMM and CDD, which need it. `$TOKEN` must be a dev AAI access
+token with their audiences (`data-model-management-api`, `cross-dataset-discovery-api`);
+the `datagems` client scope carries both.
+
+[scripts/dmm-examples.sh](scripts/dmm-examples.sh) gets such a token and shows the common
+reads against dev: dataset ids, search, one profile as PG-JSON or Croissant, files,
+columns, bulk dumps, and a call to the local service. Run it without arguments for the
+list; `TOKEN=$(scripts/dmm-examples.sh token)` fills the variable above.
 
 ## Tests
 
@@ -69,7 +79,10 @@ which needs it. `$TOKEN` must be a dev AAI access token with DMM's audience
 
 ## Configuration
 
-All settings are environment variables; see [.env.example](.env.example).
+All settings are environment variables; see [.env.example](.env.example) and the
+[Configuration](docs/docs/configuration.md) page for the full list. Hosts have no
+default: the service does not start without `DMM_BASE_URL` and `CDD_BASE_URL`, nor, with
+authentication on, without `OIDC_ISSUER` and `GATEWAY_API_URL`.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -80,11 +93,13 @@ All settings are environment variables; see [.env.example](.env.example).
 | `SCAYLE_VERIFY_SSL` | `true` | `false` for the dev proxy |
 | `SCAYLE_TIMEOUT` | `60` | Read timeout per LLM call, seconds |
 | `AGENT_MODEL` | `qwen3.8-flash-next` | Model ids are case sensitive and get renamed |
-| `DMM_BASE_URL` | dev public URL | In Kubernetes: `http://data-model-management-service.univr.svc.cluster.local:5000` |
+| `DMM_BASE_URL` | none | In Kubernetes: `http://data-model-management-service.univr.svc.cluster.local:5000` |
+| `CDD_BASE_URL` | none | In Kubernetes: `http://cross-dataset-discovery-api-service.athenarc.svc.cluster.local:8000` |
 | `DMM_VERIFY_SSL`, `DMM_TIMEOUT` | `true`, `30` | |
 | `DMM_PROFILE_FORMAT` | `croissant` | Empty for the raw MoMa graph |
-| `ENABLE_AUTH` | `false` | Require a DataGEMS AAI bearer token |
-| `OIDC_ISSUER` | dev realm | Token issuer; keys come from its JWKS endpoint |
+| `ENABLE_AUTH` | `true` | Require a DataGEMS AAI bearer token and check dataset grants; `false` for local runs only |
+| `OIDC_ISSUER` | none | Token issuer; keys come from its JWKS endpoint |
+| `GATEWAY_API_URL` | none | The Gateway, for the caller's dataset grants (`https://datagems-dev.scayle.es/gw`) |
 | `OIDC_AUDIENCE` | `dg-chat-orchestrator` | Required `aud` value; empty skips the check |
 
 Logs are structured (structlog). Each request carries the Gateway's
@@ -99,17 +114,22 @@ only at `DEBUG`.
 | POST | `/api/v1/answer` | Answer a question |
 | GET | `/` | Liveness |
 | GET | `/monitoring/ready` | Readiness; depends on neither SCAYLE nor DMM |
-| GET | `/monitoring/health-check` | SCAYLE and model availability, DMM reachability; always 200 |
+| GET | `/monitoring/health-check` | Release tag and commit; SCAYLE and model availability, DMM and CDD reachability; always 200 |
 | GET | `/swagger`, `/redoc`, `/openapi.json` | API docs |
 
 ## Release
 
-1. Bump `version` in `pyproject.toml` and `chat_orchestrator/__init__.py`.
-2. Tag `vX.Y.Z` and push the tag. GitHub Actions publishes
-   `ghcr.io/datagems-eosc/dg-chat-orchestrator:vX.Y.Z`.
-3. Update the image tag in `dg-chat-orchestrator-deployment-dev` (then `-prod`) and run
-   its deploy script.
-4. Run the **Deploy Docs (On-Demand)** workflow with the version, e.g. `0.1.0`.
+The DataGEMS release process (dg-feature-tracking#7); details in
+[Maintenance](docs/docs/maintenance.md#release).
+
+1. Rename the milestone `vNext` to the version (`vX.Y.Z`), bump `version` in
+   `pyproject.toml`, `chat_orchestrator/__init__.py` and `uv.lock`, and add the
+   version's section to [CHANGELOG.md](CHANGELOG.md).
+2. Tag `vX.Y.Z` on `main` and push the tag. GitHub Actions runs the tests, publishes
+   `ghcr.io/datagems-eosc/dg-chat-orchestrator:vX.Y.Z` and the GitHub Release.
+3. Set the image tag in `dg-chat-orchestrator-deployment-dev` and run its deploy script.
+   Prod moves only with a platform release.
+4. Run the **Deploy Docs (On-Demand)** workflow with the tag, e.g. `v1.0.0`.
 
 ## Documentation
 
@@ -127,7 +147,7 @@ the code.
 | Workflow | Trigger | |
 |---|---|---|
 | Tests | push to `main`, pull requests | lint and unit tests |
-| Build and Push Chat Orchestrator Image | `v*` tag | publishes the Docker image |
+| Build and Push Chat Orchestrator Image | `v*` tag | runs the tests, publishes the Docker image and the GitHub Release |
 | Deploy Docs (On-Demand) | manual, with a version | publishes the docs site |
 | CodeQL Scan (On-Demand) | manual | static analysis of Python and workflow files |
 | Vulnerability Scan (On-Demand) | manual, with an image tag | Trivy scan of the Dockerfile and image |
@@ -158,8 +178,10 @@ chat_orchestrator/
   qa/models.py, exceptions.py, prompts.py, formatting.py   shared by text_qa and tabular_qa
   profiles.py        reading Croissant profiles: files, columns, summary for the LLM
   auth.py            AAI token validation (JWKS, issuer, expiry, audience, realm role)
+  grants.py          which selected datasets the caller may ask about (context grants)
+  clients/gateway.py the caller's dataset context grants, from the Gateway API
   schemas.py         request and response models
 docs/                documentation site (MkDocs)
-scripts/             OpenAPI export for the docs
+scripts/             OpenAPI export for the docs, release notes, DMM examples
 tests/               unit tests; test_live.py needs the VPN
 ```

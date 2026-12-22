@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from chat_orchestrator.auth import TokenVerifier
 from chat_orchestrator.main import create_app
 
-from .conftest import DATASET_A, FakeCdd, FakeDmm, FakeLLM, make_settings
+from .conftest import DATASET_A, FakeCdd, FakeDmm, FakeGateway, FakeLLM, make_settings
 
 ISSUER = "https://idp.test/oauth/realms/dev"
 AUDIENCE = "dg-chat-orchestrator"
@@ -45,6 +45,7 @@ def make_client(
     jwks: FakeJWKS | None = None,
     audience: str | None = AUDIENCE,
     dmm: FakeDmm | None = None,
+    gateway: FakeGateway | None = None,
     **verifier_kwargs,
 ) -> TestClient:
     verifier = TokenVerifier(
@@ -56,6 +57,7 @@ def make_client(
         dmm=dmm or FakeDmm(),
         token_verifier=verifier,
         passage_search=FakeCdd(),
+        gateway=gateway or FakeGateway(),
     )
     return TestClient(app)
 
@@ -99,11 +101,16 @@ def test_garbage_token_is_rejected():
     assert call(client, "not-a-jwt").status_code == 401
 
 
-@pytest.mark.parametrize("role", ["user", "dg_user", "dg_admin", "dg_system", "dg_dataset-curator"])
+@pytest.mark.parametrize("role", ["dg_user", "dg_admin", "dg_system", "dg_dataset-curator"])
 def test_user_and_privileged_roles_are_accepted(role):
     token = make_token(realm_access={"roles": [role]})
 
     assert call(make_client(), token).status_code == 200
+
+
+def test_the_legacy_user_role_alone_is_forbidden():
+    # dg-feature-tracking#8: user callers need dg_user
+    assert call(make_client(), make_token(realm_access={"roles": ["user"]})).status_code == 403
 
 
 @pytest.mark.parametrize(

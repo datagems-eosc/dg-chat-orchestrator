@@ -3,7 +3,7 @@
   "info": {
     "title": "DataGEMS Chat Orchestrator",
     "description": "\nAnswers a user's question from the datasets selected for it. The response is an\n`execution` section with typed outputs (a **Markdown** answer and the datasets used),\nand errors use the DataGEMS common error format.\n\n**Status:** prototype. An LLM agent answers with two tools: `text_qa` (searches\ncross-dataset discovery in one dataset for its question, and answers from the passages\nfound) and `tabular_qa` (read-only DuckDB SQL over the tables of one dataset: its files\nor its database).\n",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "paths": {
     "/api/v1/answer": {
@@ -12,7 +12,7 @@
           "Answer"
         ],
         "summary": "Answer a question from the selected datasets",
-        "description": "Answer the user's question from the datasets selected for it.\n\nEach dataset's profile is read from DMM with the caller's token, so only datasets\nthe caller may see are used. A dataset that cannot be read is listed in\n`execution.errors`, `execution.status` is then `partial`, and the answer uses the\nothers. That is not a failure: the response is still 200.\n\n`execution.outputs` holds a `markdown` output (id `answer`): the answer, in\nMarkdown without raw HTML. When the datasets do not cover the question, it says\nwhat they do not cover.\n\nAn LLM answers step by step with two tools: `text_qa` (searches cross-dataset\ndiscovery in one dataset and answers from the passages found) and `tabular_qa`\n(read-only SQL over the tables of one dataset).\n\nErrors use the DataGEMS common error format; the codes are listed in the docs.",
+        "description": "Answer the user's question from the datasets selected for it.\n\nA dataset is used only when the caller holds `dg_ds-search` or\n`dg_ds-power-search` on it (callers with `dg_admin` or `dg_system` are not\nchecked). Each dataset's profile is then read from DMM with the caller's token. A\ndataset that cannot be used or read is listed in `execution.errors`,\n`execution.status` is then `partial`, and the answer uses the others. That is not\na failure: the response is still 200.\n\n`execution.outputs` holds a `markdown` output (id `answer`): the answer, in\nMarkdown without raw HTML. When the datasets do not cover the question, it says\nwhat they do not cover.\n\nAn LLM answers step by step with two tools: `text_qa` (searches cross-dataset\ndiscovery in one dataset and answers from the passages found) and `tabular_qa`\n(read-only SQL over the tables of one dataset).\n\nErrors use the DataGEMS common error format; the codes are listed in the docs.",
         "operationId": "answer_question_api_v1_answer_post",
         "requestBody": {
           "content": {
@@ -46,7 +46,7 @@
             }
           },
           "403": {
-            "description": "The caller does not have a required role (`FORBIDDEN`)",
+            "description": "The caller does not have a required role (`FORBIDDEN`), or holds no search grant on any of the selected datasets (`NO_DATASET_ALLOWED`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -66,7 +66,7 @@
             }
           },
           "424": {
-            "description": "A service the answer needs failed: none of the datasets could be read (`NO_DATASET_READABLE`) or the language model could not be used (`LLM_UNAVAILABLE`). `causes` holds the failed service's error.",
+            "description": "A service the answer needs failed: the dataset grants could not be read from the Gateway (`GATEWAY_ERROR`), none of the datasets could be read (`NO_DATASET_READABLE`) or the language model could not be used (`LLM_UNAVAILABLE`). `causes` holds the failed service's error.",
             "content": {
               "application/json": {
                 "schema": {
@@ -143,7 +143,7 @@
           "Health"
         ],
         "summary": "Check Health",
-        "description": "Report whether SCAYLE is reachable with the configured model listed, and whether\nDMM and cross-dataset discovery (the passage search of text_qa) answer.\n\nAlways returns HTTP 200 from a live pod; a problem shows up as `status: degraded`.\n\n```json\n{\n    \"status\": \"healthy\",\n    \"version\": \"0.1.0\",\n    \"scayle\": {\"status\": \"healthy\", \"model\": \"qwen3.8-flash-next\", \"model_available\": true},\n    \"dmm\": {\"status\": \"healthy\", \"message\": \"API V1 is running (version: 0.4.7)\"},\n    \"cdd\": {\"status\": \"healthy\", \"message\": \"CDD is running\"}\n}\n```",
+        "description": "Report whether SCAYLE is reachable with the configured model listed, and whether\nDMM and cross-dataset discovery (the passage search of text_qa) answer.\n\nAlways returns HTTP 200 from a live pod; a problem shows up as `status: degraded`.\n`version` is the release tag the image was built from, `commit` its commit (when known).\n\n```json\n{\n    \"status\": \"healthy\",\n    \"version\": \"v1.0.0\",\n    \"commit\": \"0123abc...\",\n    \"scayle\": {\"status\": \"healthy\", \"model\": \"qwen3.8-flash-next\", \"model_available\": true},\n    \"dmm\": {\"status\": \"healthy\", \"message\": \"API V1 is running (version: 0.4.7)\"},\n    \"cdd\": {\"status\": \"healthy\", \"message\": \"CDD is running\"}\n}\n```",
         "operationId": "check_health_monitoring_health_check_get",
         "responses": {
           "200": {

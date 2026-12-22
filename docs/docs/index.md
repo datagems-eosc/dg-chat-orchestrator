@@ -10,11 +10,12 @@ platform needs an answer computed from the datasets the user selected. This serv
 produces that answer: it takes the question and the selected datasets, and replies with
 typed outputs, starting with a Markdown answer.
 
-!!! warning "Status: scaffold"
+!!! note "Status: v1.0.0, first release"
 
     An LLM agent on SCAYLE answers from the selected datasets, as described in
-    [Architecture](architecture.md). It has been tested end to end on mock data, not yet
-    in the dev cluster.
+    [Architecture](architecture.md). The answer is one Markdown output. Typed table
+    outputs (with the SQL that produced them) and suggested datasets are planned for
+    the next releases, as agreed for the chat (dg-app-ui#421).
 
 ## Where It Sits
 
@@ -35,16 +36,25 @@ flowchart LR
 2. The user selects datasets, by browsing or from cross-dataset discovery's suggestions.
 3. The Gateway calls `POST /api/v1/answer` with the question and the selected dataset
    ids, using a token for the user.
-4. The service reads each dataset's profile from DMM with that token, so only datasets the
-   user may see are used, searches cross-dataset discovery for the passages each text step
-   needs, then writes the answer.
+4. The service keeps the datasets the user may search (their context grants, read from
+   the Gateway), reads each one's profile from DMM with the user's token, searches
+   cross-dataset discovery for the passages each text step needs, queries the tables
+   each table step needs, then writes the answer.
 
 ## Key Features
 
 - **Typed outputs** in an `execution` section: a Markdown answer and the datasets used;
   errors in the DataGEMS common error format.
-- **The user's permissions apply**: profiles are read with the caller's own token.
-- **Tool-using agent** (planned): an LLM that loops over a passage question-answering tool
-  and a CSV/Excel question-answering tool until it has an answer.
+- **The user's permissions apply**: only datasets the user holds a search grant on are
+  used, and profiles and passages are read with the user's own token.
+- **Tool-using agent**: an LLM that plans, then calls `text_qa` (passages from
+  cross-dataset discovery) and `tabular_qa` (read-only SQL over a dataset's files or
+  database) step by step until it has an answer.
 - **Platform-native**: DataGEMS AAI bearer tokens, the Gateway's `x-tracking-correlation`
   header (forwarded to DMM), structured JSON logs and Kubernetes probes.
+
+## Contact
+
+For any questions, you can consult the [FAQ](faq.md), check if there is a relevant
+[issue](https://github.com/datagems-eosc/dg-chat-orchestrator/issues) answering your
+question or contact the [DataGEMS Help Desk](https://datagems.eu/contact-us/).

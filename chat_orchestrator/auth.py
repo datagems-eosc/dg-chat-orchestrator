@@ -16,10 +16,10 @@ bearer = HTTPBearer(auto_error=False)
 # Asymmetric algorithms only: a token signed with a shared secret is never accepted.
 _ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "ES256"]
 
-# Same role policy as the other DataGEMS services (e.g. cross-dataset discovery): end
-# users carry "user" or "dg_user"; administrators, curators and system pipelines carry a
-# privileged realm role and are accepted too.
-USER_ROLES = frozenset({"user", "dg_user"})
+# DataGEMS AAI static roles (datagems-eosc/dg-feature-tracking#8): user callers need
+# dg_user; administrators, system clients and curators are accepted without it. Which
+# datasets a caller may ask about is decided by their context grants (grants.py).
+USER_ROLES = frozenset({"dg_user"})
 PRIVILEGED_ROLES = frozenset({"dg_admin", "dg_system", "dg_dataset-curator"})
 
 
@@ -37,8 +37,8 @@ class TokenVerifier:
     document endpoints.
 
     Checks the signature against the realm's published keys, the issuer, the
-    expiry and the audience, then that the caller holds a user or privileged realm
-    role. Keys are cached for an hour.
+    expiry and the audience, then that the caller holds ``dg_user`` or a privileged
+    realm role. Keys are cached for an hour.
     """
 
     def __init__(

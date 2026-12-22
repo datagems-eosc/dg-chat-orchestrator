@@ -97,9 +97,9 @@ language model in `causes`. Codes: [Status & Error Codes](error-codes.md).
 |---|---|---|
 | 200 | An answer was produced, possibly `partial` | Pass `execution` through |
 | 401 | Token missing, expired, wrong issuer, or without the `dg-chat-orchestrator` audience | A configuration problem (AAI scope); forward as an underpinning failure |
-| 403 | Token without a user or privileged realm role | Should not happen behind the Gateway's own permission check |
+| 403 | Token without `dg_user` or a privileged realm role (`FORBIDDEN`), or no search grant on any selected dataset (`NO_DATASET_ALLOWED`) | `NO_DATASET_ALLOWED` should not happen behind the Gateway's own dataset check; forward it (`visibility: user`) |
 | 422 | Invalid body | Validate in the Gateway's lookup validator first |
-| 424 | None of the datasets could be read, or the language model could not be used | Forward the error, with its causes |
+| 424 | The dataset grants could not be read from the Gateway, none of the datasets could be read, or the language model could not be used | Forward the error, with its causes |
 | 503 | The AAI's signing keys could not be fetched | Underpinning failure; retrying later may succeed |
 | 504 | The answer, or the language model, took too long | Forward the error |
 
@@ -108,13 +108,18 @@ language model in `causes`. Codes: [Status & Error Codes](error-codes.md).
 1. The Gateway exchanges the user's token with scope `datagems`, as it does for intent
    disambiguation (`service-intent-disambiguation.json`).
 2. The service checks the token: signature, issuer, expiry, audience
-   `dg-chat-orchestrator`, and a realm role (`user`, `dg_user`, or `dg_admin`,
-   `dg_system`, `dg_dataset-curator`). See [Security](security.md).
-3. The service forwards **the same token** to DMM to read each dataset's profile. DMM
+   `dg-chat-orchestrator`, and a realm role (`dg_user`, or `dg_admin`, `dg_system`,
+   `dg_dataset-curator`). See [Security](security.md).
+3. It then reads the user's context grants on the selected datasets from the Gateway
+   (`GET /api/principal/me/context-grants/dataset`, with **the same token**) and keeps
+   the datasets the user holds `dg_ds-search` or `dg_ds-power-search` on. The others are
+   reported in `execution.errors` as `DATASET_NOT_ALLOWED`. Callers with `dg_admin` or
+   `dg_system` are not checked.
+4. The service forwards **the same token** to DMM to read each dataset's profile. DMM
    requires the audience `data-model-management-api` and passes the token on to MoMa,
    which applies the user's dataset permissions.
 
-4. The service also forwards **the same token** to cross-dataset discovery: `text_qa`
+5. The service also forwards **the same token** to cross-dataset discovery: `text_qa`
    searches it (`POST /search/`) for the exact question it must answer, in one dataset,
    with earlier results written in (what an encyclopaedia says about the city a table
    step found). CDD requires the audience `cross-dataset-discovery-api` and the role
@@ -122,8 +127,10 @@ language model in `causes`. Codes: [Status & Error Codes](error-codes.md).
 
 So the exchanged token must carry `dg-chat-orchestrator`, `data-model-management-api`
 and `cross-dataset-discovery-api`. Adding a `dg-chat-orchestrator` client to the
-`datagems` client scope in both realms (`dev`, `app`) gives it the first two; whether
-that scope also carries CDD's audience is still to be confirmed.
+`datagems` client scope in both realms (`dev`, `app`) adds the first one. The scope
+already carries the other two: a dev token with scope `datagems` (checked 2026-12-22)
+has `data-model-management-api`, `cross-dataset-discovery-api` and `dg-app-api`, which the
+grant query needs.
 
 ## Gateway Changes (dg-app-api)
 
