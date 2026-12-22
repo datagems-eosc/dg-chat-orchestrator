@@ -55,10 +55,12 @@ async def test_logs_in_once_and_calls_chat_with_the_token():
     scayle = FakeScayle()
     client = scayle.client()
 
-    first = await client.chat("qwen3", [{"role": "user", "content": "hi"}], enable_thinking=False)
-    await client.chat("qwen3", [{"role": "user", "content": "hi"}])
+    first = await client.complete(
+        "qwen3", [{"role": "user", "content": "hi"}], enable_thinking=False
+    )
+    await client.complete("qwen3", [{"role": "user", "content": "hi"}])
 
-    assert first == "Athens was 19.2 °C on average."
+    assert first["content"] == "Athens was 19.2 °C on average."
     assert scayle.logins == 1
     chat_request = scayle.requests[1]
     assert chat_request.headers["Authorization"] == "Bearer token-1"
@@ -72,7 +74,7 @@ async def test_renews_the_token_once_on_401():
     scayle = FakeScayle()
     scayle.chat_statuses = [401, 200]
 
-    await scayle.client().chat("qwen3", [])
+    await scayle.client().complete("qwen3", [])
 
     assert scayle.logins == 2
     assert scayle.requests[-1].headers["Authorization"] == "Bearer token-2"
@@ -82,7 +84,8 @@ async def test_retries_once_on_503():
     scayle = FakeScayle()
     scayle.chat_statuses = [503, 200]
 
-    assert await scayle.client().chat("qwen3", []) == "Athens was 19.2 °C on average."
+    message = await scayle.client().complete("qwen3", [])
+    assert message["content"] == "Athens was 19.2 °C on average."
 
 
 async def test_gives_up_after_the_retry():
@@ -90,7 +93,7 @@ async def test_gives_up_after_the_retry():
     scayle.chat_statuses = [503, 503]
 
     with pytest.raises(ScayleError, match="HTTP 503"):
-        await scayle.client().chat("qwen3", [])
+        await scayle.client().complete("qwen3", [])
 
 
 async def test_empty_completion_raises():
@@ -98,7 +101,7 @@ async def test_empty_completion_raises():
     scayle.content = None
 
     with pytest.raises(ScayleError, match="finish_reason=stop"):
-        await scayle.client().chat("qwen3", [])
+        await scayle.client().complete("qwen3", [])
 
 
 async def test_failed_login_does_not_leak_the_password():
@@ -110,7 +113,7 @@ async def test_failed_login_does_not_leak_the_password():
     )
 
     with pytest.raises(ScayleError) as excinfo:
-        await client.chat("qwen3", [])
+        await client.complete("qwen3", [])
     assert "secret" not in str(excinfo.value)
 
 
@@ -118,7 +121,7 @@ async def test_missing_credentials_raise():
     client = ScayleClient("https://scayle.test/api", "", "", transport=httpx.MockTransport(None))
 
     with pytest.raises(ScayleError, match="SCAYLE_USERNAME"):
-        await client.chat("qwen3", [])
+        await client.complete("qwen3", [])
 
 
 async def test_connection_errors_raise_scayle_error():
@@ -133,7 +136,7 @@ async def test_connection_errors_raise_scayle_error():
     )
 
     with pytest.raises(ScayleError, match="cannot connect"):
-        await client.chat("qwen3", [])
+        await client.complete("qwen3", [])
     assert len(attempts) == 2
 
 

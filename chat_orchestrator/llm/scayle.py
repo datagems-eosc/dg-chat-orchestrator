@@ -8,7 +8,26 @@ _RETRY_STATUSES = {502, 503, 504}
 
 
 class ScayleError(Exception):
-    """The SCAYLE API could not be reached or returned an unusable answer."""
+    """The SCAYLE API could not be reached or returned an unusable answer.
+
+    ``status_code`` is SCAYLE's HTTP status when it answered with an error,
+    ``timed_out`` is set when it did not answer in time, and ``empty_reply`` when the
+    model stopped before writing anything (e.g. it reasoned until the token limit).
+    The message is for the logs only: it may hold SCAYLE's reply.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        timed_out: bool = False,
+        empty_reply: bool = False,
+    ):
+        super().__init__(message)
+        self.status_code = status_code
+        self.timed_out = timed_out
+        self.empty_reply = empty_reply
 
 
 class ScayleClient:
@@ -59,7 +78,10 @@ class ScayleClient:
                 "POST", "v1/auths/ldap", json={"user": self._username, "password": self._password}
             )
             if response.status_code != 200:
-                raise ScayleError(f"authentication failed with HTTP {response.status_code}")
+                raise ScayleError(
+                    f"authentication failed with HTTP {response.status_code}",
+                    status_code=response.status_code,
+                )
             token = response.json().get("token")
             if not token:
                 raise ScayleError("authentication succeeded but returned no token")
@@ -75,6 +97,8 @@ class ScayleClient:
                 if last_attempt:
                     raise ScayleError(f"{method} {path}: cannot connect ({exc!r})") from exc
                 continue
+            except httpx.TimeoutException as exc:
+                raise ScayleError(f"{method} {path}: {exc!r}", timed_out=True) from exc
             except httpx.HTTPError as exc:
                 raise ScayleError(f"{method} {path}: {exc!r}") from exc
             if response.status_code in _RETRY_STATUSES and not last_attempt:
@@ -94,7 +118,8 @@ class ScayleClient:
             )
         if response.status_code != 200:
             raise ScayleError(
-                f"{method} {path} -> HTTP {response.status_code}: {response.text[:300]}"
+                f"{method} {path} -> HTTP {response.status_code}: {response.text[:300]}",
+                status_code=response.status_code,
             )
         return response
 
@@ -147,26 +172,8 @@ class ScayleClient:
             raise ScayleError(f"unexpected completion payload: {response.text[:300]}")
         content = message.get("content")
         if not message.get("tool_calls") and (not content or not content.strip()):
-            raise ScayleError(f"empty completion (finish_reason={choice.get('finish_reason')})")
+            raise ScayleError(
+                f"empty completion (finish_reason={choice.get('finish_reason')})",
+                empty_reply=True,
+            )
         return message
-
-    async def chat(
-        self,
-        model: str,
-        messages: list[dict[str, Any]],
-        *,
-        temperature: float = 0.0,
-        max_tokens: int = 1024,
-        response_format: dict[str, Any] | None = None,
-        enable_thinking: bool | None = None,
-    ) -> str:
-        """Run one chat completion without tools and return the answer text."""
-        message = await self.complete(
-            model,
-            messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            response_format=response_format,
-            enable_thinking=enable_thinking,
-        )
-        return message["content"]

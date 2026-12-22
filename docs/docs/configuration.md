@@ -9,7 +9,6 @@ for the SCAYLE credentials, the Secret `dg-chat-orchestrator-app-secrets`.
 | `BASE_URL` | empty | Path prefix behind the ingress: `/dg-chat-orchestrator` |
 | `LOG_LEVEL` | `INFO` | `DEBUG` also logs the question text |
 | `LOG_JSON` | `false` | `true` in Kubernetes |
-| `ANSWER_MODE` | `mock` | How answers are produced; only `mock` exists. Any other value stops the service at start-up |
 | `SCAYLE_BASE_URL` | `https://chat.scayle.es/api` | Dev: the proxy `https://172.16.59.5:32443/api` |
 | `SCAYLE_USERNAME`, `SCAYLE_PASSWORD` | | SCAYLE (LDAP) credentials |
 | `SCAYLE_VERIFY_SSL` | `true` | `false` for the dev proxy's self-signed certificate |

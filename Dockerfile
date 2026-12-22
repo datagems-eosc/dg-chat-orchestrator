@@ -15,6 +15,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     uv sync --locked --no-dev --no-install-project
 
+# DuckDB's postgres extension, for datasets that live in a database. It is installed
+# here because the service never downloads extensions while it runs
+ENV DUCKDB_EXTENSION_DIR=/app/duckdb_extensions
+RUN /app/.venv/bin/python -c "import duckdb; duckdb.connect(config={'extension_directory': '/app/duckdb_extensions'}).execute('INSTALL postgres')"
+
 COPY chat_orchestrator /app/chat_orchestrator
 
 RUN useradd --system --uid 10001 --no-create-home app

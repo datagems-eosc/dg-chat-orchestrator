@@ -16,7 +16,11 @@ human-readable locally. uvicorn's and httpx's logs go through the same formatter
 |---|---|---|
 | `Starting Chat Orchestrator` | INFO | version, root path, mode, model, DMM URL, auth |
 | `Request handled` | INFO | method, path, status, latency (not for probes) |
-| `Answer produced` | INFO | mode, datasets, profiles loaded, chunks, question length, latency |
+| `Answer produced` | INFO | mode, model, datasets, profiles loaded, tool calls, question length, latency |
+| `Steps` | INFO | the steps as `action:status` (they are not in the response), latency |
+| `Request failed` | WARNING | status, error code, number of causes |
+| `LLM call failed` | WARNING | error, SCAYLE status, whether it timed out |
+| `Unhandled error` | ERROR | method, path, the exception (the response is a generic 500) |
 | `Question` | DEBUG | the question text |
 | `Dataset profile not loaded` | WARNING | dataset id, DMM status, error |
 | `Token rejected` | WARNING | reason, status |

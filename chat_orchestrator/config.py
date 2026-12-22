@@ -1,9 +1,10 @@
 import os
-from dataclasses import dataclass
+import tempfile
+from dataclasses import dataclass, field
 from functools import lru_cache
+from pathlib import Path
 
-# Answer modes the service knows. Only "mock" is implemented so far.
-ANSWER_MODES = ("mock",)
+CDD_SEARCH_MODES = ("sparse", "dense", "hybrid")
 
 
 def _env(name: str, default: str = "") -> str:
@@ -23,8 +24,6 @@ class Settings:
     log_level: str
     log_json: bool
 
-    answer_mode: str
-
     scayle_base_url: str
     scayle_username: str
     scayle_password: str
@@ -42,9 +41,34 @@ class Settings:
     oidc_audience: str | None
     oidc_verify_ssl: bool
 
+    data_root: str = "/s3"
+    table_work_dir: str = str(Path(tempfile.gettempdir()) / "dg-chat-orchestrator-tables")
+    max_table_file_mb: int = 300
+    # The PostgreSQL databases datasets live in, reached with a read-only user
+    database_user: str | None = None
+    database_password: str | None = field(default=None, repr=False)
+    duckdb_extension_dir: str | None = None
+
+    # text_qa searches cross-dataset discovery (CDD) for its question
+    cdd_base_url: str = "https://datagems-dev.scayle.es/cross-dataset-discovery"
+    cdd_verify_ssl: bool = True
+    cdd_timeout: float = 30.0
+    cdd_search_mode: str = "sparse"
+    cdd_top_k: int = 10
+
+    agent_max_steps: int = 8
+    agent_time_budget: float = 180.0
+    agent_max_tokens: int = 4096
+    # False: tabular_qa asks the model to write SQL without reasoning (Qwen enable_thinking)
+    tabular_qa_thinking: bool = False
+
     def __post_init__(self) -> None:
-        if self.answer_mode not in ANSWER_MODES:
-            raise ValueError(f"ANSWER_MODE must be one of {ANSWER_MODES}, not {self.answer_mode!r}")
+        if self.cdd_search_mode not in CDD_SEARCH_MODES:
+            raise ValueError(
+                f"CDD_SEARCH_MODE must be one of {CDD_SEARCH_MODES}, not {self.cdd_search_mode!r}"
+            )
+        if not 1 <= self.cdd_top_k <= 100:
+            raise ValueError(f"CDD_TOP_K must be between 1 and 100, not {self.cdd_top_k}")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -52,7 +76,6 @@ class Settings:
             base_url=_env("BASE_URL"),
             log_level=_env("LOG_LEVEL", "INFO").upper(),
             log_json=_env_bool("LOG_JSON", False),
-            answer_mode=_env("ANSWER_MODE", "mock").lower(),
             scayle_base_url=_env("SCAYLE_BASE_URL", "https://chat.scayle.es/api"),
             scayle_username=_env("SCAYLE_USERNAME"),
             scayle_password=_env("SCAYLE_PASSWORD"),
@@ -69,6 +92,24 @@ class Settings:
             # Set to an empty string to skip the audience check
             oidc_audience=os.environ.get("OIDC_AUDIENCE", "dg-chat-orchestrator").strip() or None,
             oidc_verify_ssl=_env_bool("OIDC_VERIFY_SSL", True),
+            data_root=_env("DATA_ROOT", "/s3"),
+            table_work_dir=_env("TABLE_WORK_DIR")
+            or str(Path(tempfile.gettempdir()) / "dg-chat-orchestrator-tables"),
+            max_table_file_mb=int(_env("MAX_TABLE_FILE_MB", "300")),
+            database_user=_env("DATABASE_USER") or None,
+            database_password=_env("DATABASE_PASSWORD") or None,
+            duckdb_extension_dir=_env("DUCKDB_EXTENSION_DIR") or None,
+            cdd_base_url=_env(
+                "CDD_BASE_URL", "https://datagems-dev.scayle.es/cross-dataset-discovery"
+            ),
+            cdd_verify_ssl=_env_bool("CDD_VERIFY_SSL", True),
+            cdd_timeout=float(_env("CDD_TIMEOUT", "30")),
+            cdd_search_mode=_env("CDD_SEARCH_MODE", "sparse").lower(),
+            cdd_top_k=int(_env("CDD_TOP_K", "10")),
+            agent_max_steps=int(_env("AGENT_MAX_STEPS", "8")),
+            agent_time_budget=float(_env("AGENT_TIME_BUDGET", "180")),
+            agent_max_tokens=int(_env("AGENT_MAX_TOKENS", "4096")),
+            tabular_qa_thinking=_env_bool("TABULAR_QA_THINKING", False),
         )
 
 

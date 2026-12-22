@@ -2,21 +2,33 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-import structlog
 
-# Header the Gateway API uses to correlate a request across DataGEMS services
-CORRELATION_HEADER = "x-tracking-correlation"
+from chat_orchestrator.clients.headers import CORRELATION_HEADER, forward_headers
+from chat_orchestrator.errors import unreachable_cause, upstream_causes
+
+__all__ = ["CORRELATION_HEADER", "DMM_SOURCE", "DmmClient", "DmmError", "dataset_name"]
+
+DMM_SOURCE = "data-model-management"
 
 
 class DmmError(Exception):
     """DMM could not be reached or refused the request.
 
     ``status_code`` is DMM's HTTP status, or None when it could not be reached.
+    ``causes`` are the entries for the common error format's ``causes``: DMM's own
+    error object when it sent one, otherwise a generic entry. The message is for the
+    logs only.
     """
 
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        status_code: int | None = None,
+        causes: list[dict[str, Any]] | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
+        self.causes = causes or []
 
 
 class DmmClient:
@@ -47,16 +59,6 @@ class DmmClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    @staticmethod
-    def _headers(token: str | None) -> dict[str, str]:
-        headers = {"accept": "application/json"}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        correlation_id = structlog.contextvars.get_contextvars().get("DGCorrelationId")
-        if correlation_id:
-            headers[CORRELATION_HEADER] = correlation_id
-        return headers
-
     async def get_dataset(
         self, dataset_id: str, token: str | None, *, profile_format: str | None = "croissant"
     ) -> dict[str, Any]:
@@ -64,21 +66,30 @@ class DmmClient:
         params = {"format": profile_format} if profile_format else None
         path = f"api/v1/dataset/get/{quote(dataset_id, safe='')}"
         try:
-            response = await self._client.get(path, params=params, headers=self._headers(token))
+            response = await self._client.get(path, params=params, headers=forward_headers(token))
         except httpx.HTTPError as exc:
-            raise DmmError(f"DMM unreachable: {exc!r}") from exc
+            raise DmmError(
+                f"DMM unreachable: {exc!r}",
+                causes=[unreachable_cause(DMM_SOURCE, "DMM could not be reached.")],
+            ) from exc
 
         if response.status_code != 200:
             raise DmmError(
                 f"DMM answered HTTP {response.status_code} for dataset {dataset_id}",
                 status_code=response.status_code,
+                causes=upstream_causes(response, DMM_SOURCE, "DMM"),
             )
+        unexpected = [
+            unreachable_cause(DMM_SOURCE, "DMM returned an unexpected answer.", status_code=200)
+        ]
         try:
             dataset = response.json()["dataset"]
         except (ValueError, KeyError, TypeError) as exc:
-            raise DmmError(f"unexpected DMM payload: {response.text[:300]}") from exc
+            raise DmmError(
+                f"unexpected DMM payload: {response.text[:300]}", causes=unexpected
+            ) from exc
         if not isinstance(dataset, dict):
-            raise DmmError(f"unexpected DMM payload: {response.text[:300]}")
+            raise DmmError(f"unexpected DMM payload: {response.text[:300]}", causes=unexpected)
         return dataset
 
     async def ping(self) -> str:

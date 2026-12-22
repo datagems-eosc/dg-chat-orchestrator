@@ -5,54 +5,77 @@
 | Module | Role |
 |---|---|
 | `routes/answer.py` | `POST /api/v1/answer`: validates the request and the caller, calls the agent |
-| `agent/agent.py` | The answer agent. Today: loads profiles, returns a mock answer |
-| `agent/tools.py` | Tool interfaces offered to the LLM: `chunk_qa`, `tabular_qa` |
+| `schemas.py` | The request and the `execution` response (camelCase names, typed outputs) |
+| `errors.py` | Errors in the common error format: the codes, the handlers for every 4XX/5XX, and the `causes` built from DMM, cross-dataset discovery and SCAYLE |
+| `agent/agent.py` | The answer agent: loads profiles, plans, calls the tools step by step, writes the answer |
+| `agent/prompts.py` | What the agent tells the LLM |
+| `agent/tools.py` | The tools offered to the LLM: `text_qa`, `tabular_qa` |
+| `qa/text_qa.py` | Searches cross-dataset discovery for its question, in one dataset, with the caller's token, and answers only from the passages that search returns |
+| `qa/tabular/` | Answers over the tables of one dataset: `TabularQA` has the LLM write one DuckDB `SELECT` that joins the tables it needs. `store.py` attaches them read-only: the dataset's files (read from `DATA_ROOT`, `/s3` in Kubernetes, and only read; loaded into a DuckDB database per dataset, one table per file, in a temporary folder of the request's own that is deleted when the request ends: `TableSession`), the PostgreSQL database a profile names (`dg:DatabaseConnection`), through DuckDB's postgres extension with a read-only database user, and the request's results database |
+| `qa/tabular/executor.py` | Runs the generated SQL, and nothing else does: a single `SELECT`, without table functions that run SQL text or show settings, on a connection where every source is attached read-only, file and network access are off and the configuration is locked; interrupted at 30 s. No generated Python is run anywhere |
+| `qa/results.py` | Each request's results (r1, r2 …), kept as tables in a temporary DuckDB database that is deleted when the request ends; later steps use them by name |
+| `profiles.py` | Reads Croissant profiles: files, databases and their tables, columns, the summary the LLM sees |
 | `clients/dmm.py` | Reads dataset profiles from DMM with the caller's token |
+| `clients/cdd.py` | Searches cross-dataset discovery (`POST /search/`) with the caller's token |
 | `llm/scayle.py` | SCAYLE client (OpenAI-compatible): LDAP login, token renewal, one retry, tool calling |
+| `llm/text.py` | Reads what the LLM wrote: reasoning blocks, code blocks, JSON |
 | `auth.py` | Validates DataGEMS AAI tokens and keeps the raw token for forwarding |
 
-## What Happens Today (mock)
+## One Request
 
 ```mermaid
 sequenceDiagram
     participant GW as Gateway
     participant CO as Chat orchestrator
     participant DMM
-    GW->>CO: POST /api/v1/answer (question, dataset_ids, chunks)
+    participant LLM as SCAYLE LLM
+    participant CDD as Cross-dataset discovery
+    GW->>CO: POST /api/v1/answer (question, datasetIds)
     CO->>CO: validate token (aud dg-chat-orchestrator, role)
     par one call per dataset
         CO->>DMM: GET /api/v1/dataset/get/{id}?format=croissant (caller's token)
         DMM-->>CO: profile, or 401/403/404
     end
-    CO-->>GW: mock Markdown answer, sources, steps
+    CO->>LLM: plan from the profiles
+    loop tool rounds
+        CO->>LLM: next step
+        alt text_qa
+            CO->>CDD: search the question in one dataset (caller's token)
+        else tabular_qa
+            CO->>CO: read-only SQL over the dataset's tables (files from /s3)
+        end
+    end
+    CO->>CO: delete the request's results and table databases
+    CO-->>GW: execution: Markdown answer, datasets used, errors
 ```
 
 A dataset whose profile cannot be read (no permission, not found, DMM down) is left out
-and shows up as a failed `load_profile` step. The request still succeeds.
+and listed in `execution.errors`, with `status: partial`. The request still succeeds;
+only when no dataset can be read does it fail (`NO_DATASET_READABLE`).
 
-## The Answer Agent (planned)
+## The Answer Agent
 
 The agent is an LLM on SCAYLE that is given the question, the profiles (which files and
-columns each dataset has) and the passages, and a set of tools. It loops:
+columns each dataset has) and a set of tools. It writes a plan, then loops:
 
 ```mermaid
 flowchart TD
-    S[Question, profiles, passages] --> P[LLM: decide next step]
+    S[Question, profiles, plan] --> P[LLM: decide next step]
     P -->|tool call| T{Which tool}
-    T -->|chunk_qa| C[Answer from the passages]
-    T -->|tabular_qa| X[Answer over one CSV / Excel file]
+    T -->|text_qa| C[Search CDD for the question in one dataset, answer from the passages found]
+    T -->|tabular_qa| X[One read-only SQL query over a dataset's tables]
     C --> R[Add the result to the conversation]
     X --> R
     R --> L{Step limit reached?}
     L -->|no| P
     L -->|yes| F
-    P -->|final answer| F[Markdown answer, sources, steps]
+    P -->|final answer| F[execution: Markdown answer]
 ```
 
 | Tool | Input | Answers from |
 |---|---|---|
-| `chunk_qa` | a (sub-)question, optionally a dataset id | the passages cross-dataset discovery returned |
-| `tabular_qa` | a (sub-)question, a dataset id, a file id from the profile | one CSV or Excel file of the dataset |
+| `text_qa` | a complete (sub-)question, with earlier results written in, and a dataset id; optionally an earlier result (`inputs`), a per-value search question (`search_each`, up to 10 values) and how many passages to ask for (`passages`, 1–100) | the passages cross-dataset discovery's search returns for exactly that question (or for each value's question) in that dataset. A dataset with only tables is refused without searching (the search would return only a few of its rows): the agent is told to use `tabular_qa` |
+| `tabular_qa` | a (sub-)question, a dataset id, the table ids it needs; optionally earlier results (`inputs`) | the dataset's files or database tables, joined in one read-only SQL query |
 
 Tools are offered in the OpenAI function-calling format (`tools`, `tool_calls`), which
 `ScayleClient.complete()` supports. `make test-live` checks that the configured model

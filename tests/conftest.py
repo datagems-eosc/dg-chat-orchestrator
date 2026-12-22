@@ -1,9 +1,11 @@
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from chat_orchestrator.clients import DmmError
+from chat_orchestrator.clients import CddError, DmmError
 from chat_orchestrator.config import Settings
 from chat_orchestrator.main import create_app
 
@@ -11,7 +13,6 @@ BASE_SETTINGS = Settings(
     base_url="",
     log_level="WARNING",
     log_json=False,
-    answer_mode="mock",
     scayle_base_url="https://scayle.test/api",
     scayle_username="user",
     scayle_password="secret",
@@ -85,6 +86,27 @@ class FakeDmm:
         return "API V1 is running (version: test)"
 
 
+class FakeCdd:
+    """Stands in for CddClient: records the searches and returns ``results``."""
+
+    def __init__(self, results: list | None = None):
+        self.results = results or []
+        self.error: CddError | None = None
+        self.ping_error: CddError | None = None
+        self.searches: list[dict] = []
+
+    async def search(self, query, dataset_ids, k, token) -> list:
+        self.searches.append({"query": query, "dataset_ids": dataset_ids, "k": k, "token": token})
+        if self.error is not None:
+            raise self.error
+        return self.results[:k]
+
+    async def ping(self) -> str:
+        if self.ping_error is not None:
+            raise self.ping_error
+        return "CDD is running"
+
+
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
@@ -101,7 +123,115 @@ def fake_dmm() -> FakeDmm:
 
 
 @pytest.fixture
-def client(fake_llm, fake_dmm):
-    app = create_app(settings=make_settings(), llm=fake_llm, dmm=fake_dmm)
+def fake_cdd() -> FakeCdd:
+    return FakeCdd()
+
+
+@pytest.fixture
+def client(fake_llm, fake_dmm, fake_cdd):
+    app = create_app(settings=make_settings(), llm=fake_llm, dmm=fake_dmm, passage_search=fake_cdd)
     with TestClient(app) as test_client:
         yield test_client
+
+
+class ScriptedLLM(FakeLLM):
+    """Returns queued replies in order: a str is a text reply, a dict an assistant
+    message (e.g. tool calls), an exception is raised."""
+
+    def __init__(self, replies: list):
+        super().__init__()
+        self.replies = list(replies)
+
+    async def complete(self, model, messages, **kwargs) -> dict:
+        await super().complete(model, messages, **kwargs)
+        if not self.replies:
+            raise AssertionError("unexpected LLM call")
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, str):
+            return {"role": "assistant", "content": reply}
+        return {"role": "assistant", **reply}
+
+
+def sql_reply(sql: str) -> str:
+    return f"```sql\n{sql}\n```"
+
+
+def tool_call(name: str, arguments: dict, call_id: str = "call_1") -> dict:
+    return {
+        "content": None,
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(arguments)},
+            }
+        ],
+    }
+
+
+# A small dataset of two CSV files, as a profile and files under a data root
+WEATHER = "6b0a0b8e-3f6a-4c9b-9d3e-1a2b3c4d5e6f"
+STATIONS_FILE = "file-stations"
+DAILY_FILE = "file-daily"
+STATIONS_CSV = "station_id,city\nST1,ATHENS\nST2,ATHENS\nST3,PATRAS\n"
+DAILY_CSV = (
+    "station_id,date,t_max\n"
+    "ST1,2023-07-01,35.5\nST1,2023-07-02,31.0\n"
+    "ST2,2023-07-01,29.0\nST3,2023-07-01,33.0\nST3,2023-07-02,36.5\n"
+)
+
+
+def file_object(file_id: str, name: str, content_url: str, encoding: str = "text/csv", **extra):
+    return {
+        "@type": "cr:FileObject",
+        "@id": file_id,
+        "name": name,
+        "contentUrl": content_url,
+        "encodingFormat": encoding,
+        **extra,
+    }
+
+
+def field(name: str, file_id: str, data_type: str = "sc:Text", **statistics) -> dict:
+    entry = {"name": name, "dataType": data_type, "source": {"fileObject": {"@id": file_id}}}
+    if statistics:
+        entry["statistics"] = statistics
+    return entry
+
+
+def weather_profile() -> dict:
+    return {
+        "name": "Weather stations",
+        "description": "Daily maximum temperatures at weather stations.",
+        "distribution": [
+            file_object(STATIONS_FILE, "stations.csv", f"s3://dataset/{WEATHER}/stations.csv"),
+            file_object(DAILY_FILE, "daily.csv", f"s3://dataset/{WEATHER}/daily.csv"),
+        ],
+        "recordSet": [
+            {
+                "name": "stations.csv",
+                "field": [
+                    field("station_id", STATIONS_FILE, uniqueCount=3, rowCount=3),
+                    field("city", STATIONS_FILE, uniqueCount=2),
+                ],
+            },
+            {
+                "name": "daily.csv",
+                "field": [
+                    field("station_id", DAILY_FILE),
+                    field("date", DAILY_FILE, "sc:Date"),
+                    field("t_max", DAILY_FILE, "sc:Float", min=29.0, max=36.5, rowCount=5),
+                ],
+            },
+        ],
+    }
+
+
+def write_weather_files(data_root: Path) -> Path:
+    folder = data_root / "dataset" / WEATHER
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "stations.csv").write_text(STATIONS_CSV)
+    (folder / "daily.csv").write_text(DAILY_CSV)
+    return folder

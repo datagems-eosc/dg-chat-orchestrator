@@ -8,11 +8,15 @@ from fastapi import FastAPI, Request, Response
 
 from chat_orchestrator import __version__
 from chat_orchestrator.agent import AnswerAgent, ChatModel
+from chat_orchestrator.agent.tools import default_tools
 from chat_orchestrator.auth import TokenVerifier
-from chat_orchestrator.clients import DmmClient
+from chat_orchestrator.clients import CddClient, DmmClient
 from chat_orchestrator.config import Settings, get_settings
+from chat_orchestrator.errors import install_error_handlers, internal_error_response
 from chat_orchestrator.llm import ScayleClient
 from chat_orchestrator.logging_setup import logger, setup_logging
+from chat_orchestrator.qa import DatabaseAccess, TableStore, TabularQA, TextQA
+from chat_orchestrator.qa.text_qa import PassageSearch
 from chat_orchestrator.routes import answer, health
 
 # Header the Gateway API uses to correlate a request across DataGEMS services
@@ -22,11 +26,14 @@ _VALID_CORRELATION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _QUIET_PATHS = {"/", "/monitoring/ready"}
 
 DESCRIPTION = """
-Answers a user's question from the datasets that cross-dataset discovery found, and
-from the passages it returned, as a **Markdown** reply. Runs after intent
-disambiguation has classified the input as a question.
+Answers a user's question from the datasets selected for it. The response is an
+`execution` section with typed outputs (a **Markdown** answer and the datasets used),
+and errors use the DataGEMS common error format.
 
-**Status:** scaffold. Dataset profiles are read from DMM for real; the answer is a mock.
+**Status:** prototype. An LLM agent answers with two tools: `text_qa` (searches
+cross-dataset discovery in one dataset for its question, and answers from the passages
+found) and `tabular_qa` (read-only DuckDB SQL over the tables of one dataset: its files
+or its database).
 """
 
 
@@ -38,7 +45,12 @@ async def correlation_and_access_log(request: Request, call_next) -> Response:
     structlog.contextvars.bind_contextvars(DGCorrelationId=correlation_id)
 
     started = time.perf_counter()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        # Unexpected: details stay in the logs, the caller gets the common format
+        logger.exception("Unhandled error", method=request.method, path=request.url.path)
+        response = internal_error_response()
     response.headers[CORRELATION_HEADER] = correlation_id
     if request.url.path not in _QUIET_PATHS:
         logger.info(
@@ -56,7 +68,11 @@ def create_app(
     llm: ChatModel | None = None,
     dmm: DmmClient | None = None,
     token_verifier: TokenVerifier | None = None,
+    passage_search: PassageSearch | None = None,
+    table_store: TableStore | None = None,
 ) -> FastAPI:
+    """The service. The clients default to the real ones built from ``settings``; tests
+    and local runs pass stand-ins (a model, profiles, passage search, table store)."""
     settings = settings or get_settings()
     setup_logging(json_logs=settings.log_json, log_level=settings.log_level)
 
@@ -74,12 +90,49 @@ def create_app(
             verify_ssl=settings.dmm_verify_ssl,
             timeout=settings.dmm_timeout,
         )
+    if passage_search is None:
+        passage_search = CddClient(
+            base_url=settings.cdd_base_url,
+            verify_ssl=settings.cdd_verify_ssl,
+            timeout=settings.cdd_timeout,
+            search_mode=settings.cdd_search_mode,
+        )
+    if table_store is None:
+        table_store = TableStore(
+            settings.data_root,
+            settings.table_work_dir,
+            settings.max_table_file_mb,
+            databases=DatabaseAccess(
+                user=settings.database_user,
+                password=settings.database_password,
+                extension_dir=settings.duckdb_extension_dir,
+            ),
+        )
+    tools = default_tools(
+        TextQA(
+            llm,
+            settings.agent_model,
+            passage_search,
+            top_k=settings.cdd_top_k,
+            max_tokens=settings.agent_max_tokens,
+        ),
+        TabularQA(
+            llm,
+            settings.agent_model,
+            table_store,
+            max_tokens=settings.agent_max_tokens,
+            thinking=settings.tabular_qa_thinking,
+        ),
+    )
     agent = AnswerAgent(
         llm,
         dmm,
         model=settings.agent_model,
-        mode=settings.answer_mode,
         profile_format=settings.dmm_profile_format,
+        tools=tools,
+        max_steps=settings.agent_max_steps,
+        time_budget=settings.agent_time_budget,
+        max_tokens=settings.agent_max_tokens,
     )
     if settings.enable_auth and token_verifier is None:
         token_verifier = TokenVerifier.from_settings(settings)
@@ -90,13 +143,15 @@ def create_app(
             "Starting Chat Orchestrator",
             version=__version__,
             root_path=settings.base_url,
-            mode=settings.answer_mode,
             model=settings.agent_model,
-            dmm=settings.dmm_base_url,
+            profiles=type(dmm).__name__,
+            passages=type(passage_search).__name__,
+            tables=type(table_store).__name__,
+            data_root=settings.data_root,
             auth=settings.enable_auth,
         )
         yield
-        for client in (llm, dmm):
+        for client in (llm, dmm, passage_search):
             close = getattr(client, "aclose", None)
             if close is not None:
                 await close()
@@ -114,9 +169,11 @@ def create_app(
     app.state.settings = settings
     app.state.llm = llm
     app.state.dmm = dmm
+    app.state.passage_search = passage_search
     app.state.agent = agent
     app.state.token_verifier = token_verifier
 
+    install_error_handlers(app)
     app.middleware("http")(correlation_and_access_log)
     app.include_router(answer.router)
     app.include_router(health.router)

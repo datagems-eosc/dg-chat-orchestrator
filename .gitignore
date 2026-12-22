@@ -21,3 +21,15 @@ htmlcov/
 
 # Built documentation site
 site/
+
+# Local working plan (the lasting parts are in README.md and docs/)
+PLAN.md
+
+# Everything for local runs: the mock data and its generator, the stand-ins for
+# DMM, cross-dataset discovery and PostgreSQL, the run scripts and their records, and
+# the real dev data with the scripts that fetch it (one of which holds a login).
+# Unit tests live in tests/ and use none of it.
+test_data/
+
+# macOS Finder folder settings
+.DS_Store

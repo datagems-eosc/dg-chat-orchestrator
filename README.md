@@ -2,19 +2,23 @@
 
 Chat orchestrator of the DataGEMS platform.
 
-It answers a user's **question** from the datasets that cross-dataset discovery (CDD)
-found. It runs after `dg-intent-disambiguation` has classified the input as a
-`question`, not a dataset search. The reply is Markdown.
+It answers a user's **question** from the datasets selected for it (by browsing or from
+cross-dataset discovery's suggestions). It runs after `dg-intent-disambiguation` has
+classified the input as a `question`, not a dataset search.
 
-| Input | From |
+| Input (camelCase) | From |
 |---|---|
 | `question` | what the user typed |
-| `dataset_ids` | the datasets CDD found for it |
-| `chunks` (optional) | the passages CDD found, with their text |
+| `datasetIds` | the datasets selected for this question |
+| `conversationId` (optional) | the chat; returned unchanged |
 
-> **Status: scaffold.** The API, auth, SCAYLE access, DMM access, tests, CI, docs and
-> deployments are in place. Dataset profiles are read from DMM for real; the answer
-> itself is a **mock**. The answer agent is the next step.
+The response is an `execution` section with typed outputs, as agreed in dg-app-ui#421: a
+`markdown` answer, plus `errors` for datasets that could not be read. Failures use the DataGEMS common error
+format (dg-feature-tracking#9).
+
+> **Status: prototype.** An LLM agent on SCAYLE answers from the selected datasets: it
+> reads their profiles from DMM, plans, and answers with two tools, `tabular_qa` (SQL
+> over a dataset's tables) and `text_qa` (passages from cross-dataset discovery).
 
 **Documentation:** <https://datagems-eosc.github.io/dg-chat-orchestrator/> (sources in
 [docs/](docs/)). The [Architecture](docs/docs/architecture.md) page describes the planned
@@ -28,8 +32,8 @@ decides whether to call another tool or write the final answer. The tools are:
 
 | Tool | Answers a question over | Status |
 |---|---|---|
-| `chunk_qa` | the passages CDD returned | interface only |
-| `tabular_qa` | one CSV or Excel file of a dataset | interface only |
+| `text_qa` | the text of one dataset: CDD is searched for exactly the question `text_qa` is asked, in that dataset, and it answers only from the passages found; a dataset with only tables is refused, pointing the agent to `tabular_qa` | prototype |
+| `tabular_qa` | one or more tables of one dataset, files (CSV, TSV, Parquet, JSON) or tables of its PostgreSQL database, plus earlier results (r1, r2 …) from any dataset, joined in one read-only SQL query | prototype |
 
 Profiles come from DMM (`GET /api/v1/dataset/get/{id}`), read with the **caller's
 token**, so the agent only sees datasets the user may see.
@@ -49,7 +53,7 @@ curl -s localhost:8000/api/v1/answer \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"question": "What was the mean temperature in Athens in 2020?",
-       "dataset_ids": ["<dataset id>"]}'
+       "datasetIds": ["<dataset id>"]}'
 ```
 
 With `ENABLE_AUTH=false` the token is not checked, but it is still forwarded to DMM,
@@ -60,7 +64,7 @@ which needs it. `$TOKEN` must be a dev AAI access token with DMM's audience
 
 | Command | What it does |
 |---|---|
-| `make test` | Unit tests with a fake LLM and a fake DMM; no network needed, runs in CI |
+| `make test` | Unit tests with a scripted LLM, DMM and CDD; no network needed, runs in CI |
 | `make test-live` | SCAYLE: model listed, model calls a tool. DMM: reads a profile (needs `LIVE_DMM_TOKEN`, `LIVE_DATASET_ID`) |
 
 ## Configuration
@@ -71,7 +75,6 @@ All settings are environment variables; see [.env.example](.env.example).
 |---|---|---|
 | `BASE_URL` | empty | Path prefix behind the ingress (`/dg-chat-orchestrator`) |
 | `LOG_LEVEL`, `LOG_JSON` | `INFO`, `false` | JSON logs in Kubernetes |
-| `ANSWER_MODE` | `mock` | Only `mock` exists for now |
 | `SCAYLE_BASE_URL` | `https://chat.scayle.es/api` | Dev: `https://172.16.59.5:32443/api` |
 | `SCAYLE_USERNAME`, `SCAYLE_PASSWORD` | | From the Vault secret in Kubernetes |
 | `SCAYLE_VERIFY_SSL` | `true` | `false` for the dev proxy |
@@ -93,7 +96,7 @@ only at `DEBUG`.
 
 | Method | Path | |
 |---|---|---|
-| POST | `/api/v1/answer` | Answer a question (mock for now) |
+| POST | `/api/v1/answer` | Answer a question |
 | GET | `/` | Liveness |
 | GET | `/monitoring/ready` | Readiness; depends on neither SCAYLE nor DMM |
 | GET | `/monitoring/health-check` | SCAYLE and model availability, DMM reachability; always 200 |
@@ -136,10 +139,24 @@ the code.
 chat_orchestrator/
   main.py            app factory, correlation id and access log middleware
   routes/            answer and health endpoints
-  agent/agent.py     the answer agent (mock: loads profiles, canned answer)
-  agent/tools.py     tool interfaces: chunk_qa, tabular_qa
+  agent/agent.py     the answer agent: loads profiles, plans, calls tools, answers
+  agent/prompts.py   what the agent tells the LLM
+  agent/tools.py     the tools offered to the LLM: text_qa, tabular_qa
   clients/dmm.py     DMM client: dataset profiles with the caller's token
+  clients/cdd.py     cross-dataset discovery's search (POST /search/) with the caller's token
+  clients/headers.py the token and correlation id forwarded to DMM and CDD
   llm/scayle.py      SCAYLE client: LDAP token, renewal on 401, one retry, tool calling
+  llm/text.py        reading what the LLM wrote: reasoning blocks, code blocks, JSON
+  qa/text_qa.py      searches CDD for its question in one dataset, answers from what it finds
+  qa/tabular/        answers over a dataset's tables: tabular_qa.py has the LLM write one
+                     SQL query, executor.py checks and runs it, store.py attaches the
+                     dataset's files database, its PostgreSQL database and the
+                     request's results database read-only; each request's files
+                     databases are deleted when its answer is done
+  qa/results.py      a request's saved results (r1, r2 …) in a temporary DuckDB database,
+                     used by name in later steps
+  qa/models.py, exceptions.py, prompts.py, formatting.py   shared by text_qa and tabular_qa
+  profiles.py        reading Croissant profiles: files, columns, summary for the LLM
   auth.py            AAI token validation (JWKS, issuer, expiry, audience, realm role)
   schemas.py         request and response models
 docs/                documentation site (MkDocs)

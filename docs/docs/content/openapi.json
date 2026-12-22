@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "DataGEMS Chat Orchestrator",
-    "description": "\nAnswers a user's question from the datasets that cross-dataset discovery found, and\nfrom the passages it returned, as a **Markdown** reply. Runs after intent\ndisambiguation has classified the input as a question.\n\n**Status:** scaffold. Dataset profiles are read from DMM for real; the answer is a mock.\n",
+    "description": "\nAnswers a user's question from the datasets selected for it. The response is an\n`execution` section with typed outputs (a **Markdown** answer and the datasets used),\nand errors use the DataGEMS common error format.\n\n**Status:** prototype. An LLM agent answers with two tools: `text_qa` (searches\ncross-dataset discovery in one dataset for its question, and answers from the passages\nfound) and `tabular_qa` (read-only DuckDB SQL over the tables of one dataset: its files\nor its database).\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -11,8 +11,8 @@
         "tags": [
           "Answer"
         ],
-        "summary": "Answer a question from the datasets discovery found",
-        "description": "Answer the user's question from the datasets cross-dataset discovery found, and\nfrom the passages it returned, if any.\n\nCalled after intent disambiguation has classified the input as a `question`.\nEach dataset's profile is read from DMM with the caller's token, so only datasets\nthe caller may see are used; the others show up as failed `load_profile` steps.\n\n**For now the answer is a mock** (`mode: \"mock\"`): the profiles are loaded for\nreal, the Markdown answer is canned.",
+        "summary": "Answer a question from the selected datasets",
+        "description": "Answer the user's question from the datasets selected for it.\n\nEach dataset's profile is read from DMM with the caller's token, so only datasets\nthe caller may see are used. A dataset that cannot be read is listed in\n`execution.errors`, `execution.status` is then `partial`, and the answer uses the\nothers. That is not a failure: the response is still 200.\n\n`execution.outputs` holds a `markdown` output (id `answer`): the answer, in\nMarkdown without raw HTML. When the datasets do not cover the question, it says\nwhat they do not cover.\n\nAn LLM answers step by step with two tools: `text_qa` (searches cross-dataset\ndiscovery in one dataset and answers from the passages found) and `tabular_qa`\n(read-only SQL over the tables of one dataset).\n\nErrors use the DataGEMS common error format; the codes are listed in the docs.",
         "operationId": "answer_question_api_v1_answer_post",
         "requestBody": {
           "content": {
@@ -36,16 +36,74 @@
             }
           },
           "401": {
-            "description": "Missing or invalid bearer token"
+            "description": "Missing or invalid bearer token (`UNAUTHORIZED`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
           },
           "403": {
-            "description": "The caller does not have a required role"
+            "description": "The caller does not have a required role (`FORBIDDEN`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Invalid request body"
+            "description": "Invalid request body (`VALIDATION_ERROR`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "A service the answer needs failed: none of the datasets could be read (`NO_DATASET_READABLE`) or the language model could not be used (`LLM_UNAVAILABLE`). `causes` holds the failed service's error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (`INTERNAL_ERROR`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The identity provider could not be reached"
+            "description": "The identity provider could not be reached (`IDENTITY_PROVIDER_UNAVAILABLE`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The answer took too long (`ANSWER_TIMEOUT`) or the language model did not answer in time (`LLM_TIMEOUT`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInfo"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -61,7 +119,7 @@
           "Health"
         ],
         "summary": "Readiness",
-        "description": "Readiness probe. Does not depend on SCAYLE or DMM, so that an outage of either\ndoes not take the pod out of the Service.",
+        "description": "Readiness probe. Does not depend on SCAYLE, DMM or cross-dataset discovery, so\nthat an outage of one does not take the pod out of the Service.",
         "operationId": "readiness_monitoring_ready_get",
         "responses": {
           "200": {
@@ -85,7 +143,7 @@
           "Health"
         ],
         "summary": "Check Health",
-        "description": "Report whether SCAYLE is reachable with the configured model listed, and whether\nDMM answers.\n\nAlways returns HTTP 200 from a live pod; a problem shows up as `status: degraded`.\n\n```json\n{\n    \"status\": \"healthy\",\n    \"version\": \"0.1.0\",\n    \"scayle\": {\"status\": \"healthy\", \"model\": \"qwen3.8-flash-next\", \"model_available\": true},\n    \"dmm\": {\"status\": \"healthy\", \"message\": \"API V1 is running (version: 0.4.7)\"}\n}\n```",
+        "description": "Report whether SCAYLE is reachable with the configured model listed, and whether\nDMM and cross-dataset discovery (the passage search of text_qa) answer.\n\nAlways returns HTTP 200 from a live pod; a problem shows up as `status: degraded`.\n\n```json\n{\n    \"status\": \"healthy\",\n    \"version\": \"0.1.0\",\n    \"scayle\": {\"status\": \"healthy\", \"model\": \"qwen3.8-flash-next\", \"model_available\": true},\n    \"dmm\": {\"status\": \"healthy\", \"message\": \"API V1 is running (version: 0.4.7)\"},\n    \"cdd\": {\"status\": \"healthy\", \"message\": \"CDD is running\"}\n}\n```",
         "operationId": "check_health_monitoring_health_check_get",
         "responses": {
           "200": {
@@ -130,17 +188,9 @@
   },
   "components": {
     "schemas": {
-      "AgentStep": {
+      "AnswerRequest": {
         "properties": {
-          "action": {
-            "type": "string",
-            "title": "Action",
-            "description": "e.g. load_profile, chunk_qa, tabular_qa, final_answer"
-          },
-          "status": {
-            "$ref": "#/components/schemas/StepStatus"
-          },
-          "dataset_id": {
+          "conversationId": {
             "anyOf": [
               {
                 "type": "string",
@@ -150,36 +200,9 @@
                 "type": "null"
               }
             ],
-            "title": "Dataset Id"
+            "title": "Conversationid",
+            "description": "The chat this question belongs to; returned unchanged."
           },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail",
-            "description": "Short, user-safe explanation."
-          },
-          "latency_ms": {
-            "type": "integer",
-            "title": "Latency Ms"
-          }
-        },
-        "type": "object",
-        "required": [
-          "action",
-          "status",
-          "latency_ms"
-        ],
-        "title": "AgentStep",
-        "description": "One thing the agent did: loading a profile, calling a tool, writing the answer."
-      },
-      "AnswerRequest": {
-        "properties": {
           "question": {
             "type": "string",
             "maxLength": 4000,
@@ -187,7 +210,7 @@
             "title": "Question",
             "description": "The user's question."
           },
-          "dataset_ids": {
+          "datasetIds": {
             "items": {
               "type": "string",
               "format": "uuid"
@@ -195,178 +218,123 @@
             "type": "array",
             "maxItems": 20,
             "minItems": 1,
-            "title": "Dataset Ids",
-            "description": "Datasets cross-dataset discovery found for the question."
-          },
-          "chunks": {
-            "items": {
-              "$ref": "#/components/schemas/Chunk"
-            },
-            "type": "array",
-            "maxItems": 100,
-            "title": "Chunks",
-            "description": "Passages cross-dataset discovery found, when it returned any."
+            "title": "Datasetids",
+            "description": "The datasets selected for this question."
           }
         },
         "type": "object",
         "required": [
           "question",
-          "dataset_ids"
+          "datasetIds"
         ],
         "title": "AnswerRequest",
         "examples": [
           {
-            "dataset_ids": [
+            "conversationId": "7d0c4f6e-2b1a-4c9e-9f3d-5a8e1c2b7d40",
+            "datasetIds": [
               "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f"
             ],
             "question": "What was the mean temperature in Athens in 2020?"
-          },
-          {
-            "chunks": [
-              {
-                "content": "Students work in pairs on worked examples...",
-                "dataset_id": "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f",
-                "object_id": "38d53b0e-c88f-4509-aeea-f9cfa189eab2",
-                "similarity": 0.82
-              }
-            ],
-            "dataset_ids": [
-              "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f"
-            ],
-            "question": "Which teaching methods does the course recommend?"
           }
         ]
       },
       "AnswerResponse": {
         "properties": {
-          "answer": {
-            "type": "string",
-            "title": "Answer",
-            "description": "The reply, in Markdown."
-          },
-          "sources": {
-            "items": {
-              "$ref": "#/components/schemas/Source"
-            },
-            "type": "array",
-            "title": "Sources",
-            "description": "Datasets (and objects) the answer draws on."
-          },
-          "steps": {
-            "items": {
-              "$ref": "#/components/schemas/AgentStep"
-            },
-            "type": "array",
-            "title": "Steps",
-            "description": "What the agent did, in order."
-          },
-          "mode": {
-            "type": "string",
-            "title": "Mode",
-            "description": "How the answer was produced. 'mock' for now."
-          },
-          "model": {
+          "conversationId": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Model",
-            "description": "The LLM that wrote the answer; null for mocks."
+            "title": "Conversationid"
+          },
+          "execution": {
+            "$ref": "#/components/schemas/Execution"
           }
         },
         "type": "object",
         "required": [
-          "answer",
-          "sources",
-          "steps",
-          "mode",
-          "model"
+          "execution"
         ],
         "title": "AnswerResponse",
         "examples": [
           {
-            "answer": "**Mock answer.** ...",
-            "mode": "mock",
-            "sources": [
-              {
-                "dataset_id": "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f",
-                "name": "Athens weather"
-              }
-            ],
-            "steps": [
-              {
-                "action": "load_profile",
-                "dataset_id": "9b25bc46-8bd3-4f7f-94b4-52dbc38c130f",
-                "latency_ms": 180,
-                "status": "ok"
-              }
-            ]
+            "conversationId": "7d0c4f6e-2b1a-4c9e-9f3d-5a8e1c2b7d40",
+            "execution": {
+              "errors": [],
+              "outputs": [
+                {
+                  "data": "### Mean temperature in Athens, 2020\n\n...",
+                  "id": "answer",
+                  "type": "markdown"
+                }
+              ],
+              "status": "complete"
+            }
           }
         ]
       },
-      "Chunk": {
+      "ErrorInfo": {
         "properties": {
-          "content": {
-            "type": "string",
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Content"
-          },
-          "dataset_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Dataset Id"
-          },
-          "object_id": {
+          "statusCode": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 256
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Object Id",
-            "description": "The FileObject or record the text is from."
+            "title": "Statuscode",
+            "description": "The HTTP status of the called service; only in `causes`."
           },
-          "similarity": {
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The component that produced the error."
+          },
+          "code": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Code",
+            "description": "Stable error code within the component."
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "user",
+              "system"
+            ],
+            "title": "Visibility",
+            "description": "`user`: the message may be shown as is; `system`: show a generic one."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Similarity"
+            "title": "Context"
           },
-          "metadata": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Metadata"
-          }
-        },
-        "type": "object",
-        "required": [
-          "content",
-          "dataset_id"
-        ],
-        "title": "Chunk",
-        "description": "A passage cross-dataset discovery found. Same fields as its search results."
-      },
-      "Source": {
-        "properties": {
-          "dataset_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Dataset Id"
-          },
-          "name": {
+          "correlationId": {
             "anyOf": [
               {
                 "type": "string"
@@ -375,33 +343,97 @@
                 "type": "null"
               }
             ],
-            "title": "Name"
+            "title": "Correlationid"
           },
-          "object_id": {
+          "causes": {
             "anyOf": [
               {
-                "type": "string"
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Object Id"
+            "title": "Causes",
+            "description": "Errors of the services called, the initial cause last."
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "source",
+          "code",
+          "visibility",
+          "message"
+        ],
+        "title": "ErrorInfo",
+        "description": "An error in the common error format (dg-feature-tracking#9)."
+      },
+      "Execution": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/ExecutionStatus",
+            "description": "`partial` when part of the input could not be used, e.g. a dataset that could not be read; the reasons are in `errors`."
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/MarkdownOutput"
+            },
+            "type": "array",
+            "title": "Outputs"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorInfo"
+            },
+            "type": "array",
+            "title": "Errors",
+            "description": "Problems that did not stop the answer."
           }
         },
         "type": "object",
         "required": [
-          "dataset_id"
+          "status",
+          "outputs"
         ],
-        "title": "Source"
+        "title": "Execution"
       },
-      "StepStatus": {
+      "ExecutionStatus": {
         "type": "string",
         "enum": [
-          "ok",
-          "failed"
+          "complete",
+          "partial"
         ],
-        "title": "StepStatus"
+        "title": "ExecutionStatus"
+      },
+      "MarkdownOutput": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "const": "markdown",
+            "title": "Type",
+            "default": "markdown"
+          },
+          "data": {
+            "type": "string",
+            "title": "Data",
+            "description": "The answer, in Markdown, without raw HTML."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "data"
+        ],
+        "title": "MarkdownOutput"
       }
     },
     "securitySchemes": {

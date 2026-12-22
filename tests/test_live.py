@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from chat_orchestrator.agent.tools import default_tools, tool_spec
+from chat_orchestrator.agent.tools import TabularQATool, TextQATool, tool_spec
 from chat_orchestrator.clients import DmmClient
 from chat_orchestrator.config import Settings
 from chat_orchestrator.llm import ScayleClient
@@ -55,7 +55,7 @@ async def test_agent_model_calls_a_tool():
         {
             "role": "user",
             "content": (
-                "What is the mean temperature in the file 'temps.csv' (file_id f-1) of dataset d-1?"
+                "What is the mean temperature in the table 'temps' (table id t-1) of dataset d-1?"
             ),
         },
     ]
@@ -63,10 +63,10 @@ async def test_agent_model_calls_a_tool():
         message = await llm.complete(
             settings.agent_model,
             messages,
-            tools=[tool_spec(tool) for tool in default_tools()],
+            # The tools' descriptions and parameters, as the agent offers them
+            tools=[tool_spec(TextQATool(None)), tool_spec(TabularQATool(None))],
             tool_choice="auto",
-            enable_thinking=False,
-            max_tokens=512,
+            max_tokens=4096,
         )
     finally:
         await llm.aclose()
@@ -75,7 +75,7 @@ async def test_agent_model_calls_a_tool():
     assert calls, f"no tool call; the model answered: {message.get('content')!r}"
     assert calls[0]["function"]["name"] == "tabular_qa"
     arguments = json.loads(calls[0]["function"]["arguments"])
-    assert arguments["file_id"] == "f-1"
+    assert arguments["tables"] == ["t-1"]
 
 
 @pytest.mark.skipif(

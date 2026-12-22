@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from chat_orchestrator.auth import TokenVerifier
 from chat_orchestrator.main import create_app
 
-from .conftest import DATASET_A, FakeDmm, FakeLLM, make_settings
+from .conftest import DATASET_A, FakeCdd, FakeDmm, FakeLLM, make_settings
 
 ISSUER = "https://idp.test/oauth/realms/dev"
 AUDIENCE = "dg-chat-orchestrator"
@@ -55,6 +55,7 @@ def make_client(
         llm=FakeLLM(),
         dmm=dmm or FakeDmm(),
         token_verifier=verifier,
+        passage_search=FakeCdd(),
     )
     return TestClient(app)
 
@@ -62,7 +63,7 @@ def make_client(
 def call(client: TestClient, token: str | None):
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     return client.post(
-        "/api/v1/answer", json={"question": "q", "dataset_ids": [DATASET_A]}, headers=headers
+        "/api/v1/answer", json={"question": "q", "datasetIds": [DATASET_A]}, headers=headers
     )
 
 

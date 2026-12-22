@@ -2,42 +2,70 @@ import uuid
 
 import pytest
 
-from chat_orchestrator.clients import DmmError
+from chat_orchestrator.clients import CddError, DmmError
 from chat_orchestrator.config import Settings
 from chat_orchestrator.llm import ScayleError
 from chat_orchestrator.main import CORRELATION_HEADER
 from chat_orchestrator.schemas import MAX_DATASETS, MAX_QUESTION_LENGTH
 
-from .conftest import DATASET_A, DATASET_B, make_settings
+from .conftest import DATASET_A, DATASET_B
+
+CONVERSATION = "7d0c4f6e-2b1a-4c9e-9f3d-5a8e1c2b7d40"
 
 
 def ask(client, **body):
-    payload = {"question": "Mean temperature in Athens in 2020?", "dataset_ids": [DATASET_A]}
+    payload = {"question": "Mean temperature in Athens in 2020?", "datasetIds": [DATASET_A]}
     payload.update(body)
     return client.post("/api/v1/answer", json=payload)
 
 
-def test_returns_a_mock_markdown_answer(client):
-    response = ask(client)
+def outputs(body):
+    return {output["id"]: output for output in body["execution"]["outputs"]}
+
+
+def test_returns_the_agents_markdown_answer(client, fake_llm):
+    response = ask(client, conversationId=CONVERSATION)
 
     assert response.status_code == 200
     body = response.json()
-    assert body["mode"] == "mock"
-    assert body["model"] is None
-    assert body["answer"].startswith("**Mock answer.**")
-    assert "> Mean temperature in Athens in 2020?" in body["answer"]
-    assert f"- Athens weather (`{DATASET_A}`)" in body["answer"]
-    assert body["sources"] == [
-        {"dataset_id": DATASET_A, "name": "Athens weather", "object_id": None}
-    ]
-    assert [step["action"] for step in body["steps"]] == ["load_profile", "final_answer"]
+    assert body["conversationId"] == CONVERSATION
+    assert body["execution"]["status"] == "complete"
+    assert body["execution"]["errors"] == []
+    answer = outputs(body)["answer"]
+    # The fake model plans "ok", then answers "ok" without calling a tool
+    assert (answer["type"], answer["data"]) == ("markdown", "ok")
+    assert "Athens weather" in fake_llm.calls[0]["messages"][0]["content"]  # profile summary
+
+
+def test_the_conversation_id_is_optional_and_steps_are_not_returned(client):
+    body = ask(client).json()
+
+    assert "conversationId" not in body
+    assert set(body) == {"execution"}
+    assert set(body["execution"]) == {"status", "outputs", "errors"}
+
+
+def test_snake_case_names_are_not_accepted(client, fake_dmm):
+    response = client.post("/api/v1/answer", json={"question": "q", "dataset_ids": [DATASET_A]})
+
+    assert response.status_code == 422
+    assert fake_dmm.calls == []
+
+
+def test_passages_in_the_request_are_ignored(client):
+    chunk = {"content": "Students work in pairs.", "dataset_id": DATASET_A}
+
+    response = ask(client, chunks=[chunk])
+
+    assert response.status_code == 200
+    assert "passage" not in outputs(response.json())["answer"]["data"]
 
 
 def test_profiles_are_read_with_the_callers_token(client, fake_dmm):
-    ask(client, dataset_ids=[DATASET_A, DATASET_B])
+    ask(client, datasetIds=[DATASET_A, DATASET_B])
     client.post(
         "/api/v1/answer",
-        json={"question": "q", "dataset_ids": [DATASET_A]},
+        json={"question": "q", "datasetIds": [DATASET_A]},
         headers={"Authorization": "Bearer user-token"},
     )
 
@@ -47,77 +75,54 @@ def test_profiles_are_read_with_the_callers_token(client, fake_dmm):
 
 
 def test_duplicate_dataset_ids_are_loaded_once(client, fake_dmm):
-    ask(client, dataset_ids=[DATASET_A, DATASET_A])
+    ask(client, datasetIds=[DATASET_A, DATASET_A])
 
     assert len(fake_dmm.calls) == 1
 
 
 @pytest.mark.parametrize(
-    "status, detail",
+    "status, code",
     [
-        (403, "Not allowed to read this dataset."),
-        (404, "Dataset not found."),
-        (None, "The dataset's profile could not be loaded."),
+        (403, "DATASET_NOT_ALLOWED"),
+        (404, "DATASET_NOT_FOUND"),
+        (None, "DATASET_NOT_READABLE"),
     ],
 )
-def test_unreadable_dataset_is_reported_and_skipped(client, fake_dmm, status, detail):
-    fake_dmm.errors[DATASET_B] = DmmError("nope", status_code=status)
-
-    body = ask(client, dataset_ids=[DATASET_A, DATASET_B]).json()
-
-    failed = [step for step in body["steps"] if step["status"] == "failed"]
-    assert failed == [
-        {
-            "action": "load_profile",
-            "status": "failed",
-            "dataset_id": DATASET_B,
-            "detail": detail,
-            "latency_ms": failed[0]["latency_ms"],
-        }
-    ]
-    assert [source["dataset_id"] for source in body["sources"]] == [DATASET_A]
-    assert DATASET_B not in body["answer"]
-
-
-def test_answer_says_so_when_no_profile_loads(client, fake_dmm):
-    fake_dmm.profiles = {}
-
-    body = ask(client).json()
-
-    assert "None of the datasets' profiles could be loaded." in body["answer"]
-    assert body["sources"] == []
-
-
-def test_chunks_are_accepted(client):
-    chunk = {
-        "content": "Students work in pairs on worked examples.",
-        "dataset_id": DATASET_A,
-        "object_id": "38d53b0e",
-        "similarity": 0.82,
-        "metadata": {"page": 3},
-        "unknown_field": "ignored",
+def test_an_unreadable_dataset_is_a_partial_answer_not_a_failure(client, fake_dmm, status, code):
+    cause = {
+        "statusCode": status,
+        "source": "data-model-management",
+        "code": "X",
+        "visibility": "system",
+        "message": "m",
     }
+    fake_dmm.errors[DATASET_B] = DmmError("nope", status_code=status, causes=[cause])
 
-    body = ask(client, chunks=[chunk]).json()
+    response = ask(client, datasetIds=[DATASET_A, DATASET_B], conversationId=CONVERSATION)
 
-    assert "It received 1 passage(s) from dataset discovery." in body["answer"]
+    assert response.status_code == 200
+    execution = response.json()["execution"]
+    assert execution["status"] == "partial"
+    [error] = execution["errors"]
+    assert error["source"] == "dg-chat-orchestrator"
+    assert error["code"] == code
+    assert error["visibility"] == "user"
+    assert error["context"] == {"datasetId": DATASET_B}
+    assert error["causes"] == [cause]
+    assert error["correlationId"] == response.headers[CORRELATION_HEADER]
+    assert DATASET_B not in outputs(response.json())["answer"]["data"]
 
 
 @pytest.mark.parametrize(
     "body",
     [
-        {"question": "   ", "dataset_ids": [DATASET_A]},
-        {"question": "a" * (MAX_QUESTION_LENGTH + 1), "dataset_ids": [DATASET_A]},
-        {"question": "q", "dataset_ids": []},
+        {"question": "   ", "datasetIds": [DATASET_A]},
+        {"question": "a" * (MAX_QUESTION_LENGTH + 1), "datasetIds": [DATASET_A]},
+        {"question": "q", "datasetIds": []},
         {"question": "q"},
-        {"question": "q", "dataset_ids": ["not-a-uuid"]},
-        {"question": "q", "dataset_ids": [str(uuid.uuid4()) for _ in range(MAX_DATASETS + 1)]},
-        {"question": "q", "dataset_ids": [DATASET_A], "chunks": [{"content": "x"}]},
-        {
-            "question": "q",
-            "dataset_ids": [DATASET_A],
-            "chunks": [{"content": "", "dataset_id": DATASET_A}],
-        },
+        {"question": "q", "datasetIds": ["not-a-uuid"]},
+        {"question": "q", "datasetIds": [str(uuid.uuid4()) for _ in range(MAX_DATASETS + 1)]},
+        {"question": "q", "datasetIds": [DATASET_A], "conversationId": "not-a-uuid"},
     ],
     ids=[
         "blank-question",
@@ -126,34 +131,27 @@ def test_chunks_are_accepted(client):
         "missing-datasets",
         "bad-uuid",
         "too-many-datasets",
-        "chunk-without-dataset",
-        "empty-chunk",
+        "bad-conversation-id",
     ],
 )
 def test_invalid_requests_are_rejected(client, fake_dmm, body):
-    assert client.post("/api/v1/answer", json=body).status_code == 422
+    response = client.post("/api/v1/answer", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
     assert fake_dmm.calls == []
 
 
-def test_unknown_answer_mode_is_refused():
-    with pytest.raises(ValueError, match="ANSWER_MODE"):
-        make_settings(answer_mode="agent")
-
-
-def test_settings_default_to_mock_mode(monkeypatch):
-    monkeypatch.delenv("ANSWER_MODE", raising=False)
+def test_an_empty_profile_format_means_dmm_default(monkeypatch):
     monkeypatch.setenv("DMM_PROFILE_FORMAT", "")
 
-    settings = Settings.from_env()
-
-    assert settings.answer_mode == "mock"
-    assert settings.dmm_profile_format is None
+    assert Settings.from_env().dmm_profile_format is None
 
 
 def test_correlation_id_is_echoed(client):
     response = client.post(
         "/api/v1/answer",
-        json={"question": "q", "dataset_ids": [DATASET_A]},
+        json={"question": "q", "datasetIds": [DATASET_A]},
         headers={CORRELATION_HEADER: "abc-123"},
     )
 
@@ -181,6 +179,7 @@ def test_health_check_reports_healthy(client):
     assert body["status"] == "healthy"
     assert body["scayle"]["model_available"] is True
     assert body["dmm"]["status"] == "healthy"
+    assert body["cdd"]["status"] == "healthy"
 
 
 def test_health_check_reports_missing_model(client, fake_llm):
@@ -218,3 +217,14 @@ def test_openapi_and_swagger_are_served(client):
 
     assert "/api/v1/answer" in spec["paths"]
     assert client.get("/swagger").status_code == 200
+
+
+def test_health_check_reports_unreachable_cdd(client, fake_cdd):
+    fake_cdd.ping_error = CddError("connection refused")
+
+    response = client.get("/monitoring/health-check")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "degraded"
+    assert response.json()["dmm"]["status"] == "healthy"
+    assert "connection refused" in response.json()["cdd"]["message"]

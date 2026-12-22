@@ -120,10 +120,6 @@ class Caller:
     claims: dict[str, Any] | None
     token: str | None
 
-    @property
-    def user_id(self) -> str | None:
-        return (self.claims or {}).get("sub")
-
 
 async def require_caller(
     request: Request,
