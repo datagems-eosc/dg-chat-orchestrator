@@ -31,7 +31,8 @@ def test_a_dataset_with_a_search_grant_is_used():
     response = ask(make_client(dmm=dmm, gateway=gateway), token, [DATASET_A, DATASET_B])
 
     assert response.status_code == 200
-    assert response.json()["execution"]["status"] == "complete"
+    assert response.json()["status"] == 0
+    assert [e["status"] for e in response.json()["entries"]] == [0]
     assert loaded(dmm) == [DATASET_A, DATASET_B]  # dg_ds-search and dg_ds-power-search
     assert gateway.calls == [{"dataset_ids": [DATASET_A, DATASET_B], "token": token}]
 
@@ -43,9 +44,9 @@ def test_a_dataset_without_a_search_grant_is_left_out_and_reported():
     response = ask(make_client(dmm=dmm, gateway=gateway), make_token(), [DATASET_A, DATASET_B])
 
     assert response.status_code == 200
-    execution = response.json()["execution"]
-    assert execution["status"] == "partial"
-    [error] = execution["errors"]
+    denied, answered = response.json()["entries"]
+    assert (denied["status"], answered["status"]) == (1, 0)
+    error = denied["error"]
     assert (error["code"], error["visibility"]) == ("DATASET_NOT_ALLOWED", "user")
     assert error["context"]["datasetId"] == DATASET_B
     assert loaded(dmm) == [DATASET_A]  # the profile of B is never read

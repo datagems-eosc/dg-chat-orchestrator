@@ -10,13 +10,15 @@ classified the input as a `question`, not a dataset search.
 |---|---|
 | `question` | what the user typed |
 | `datasetIds` | the datasets selected for this question |
-| `conversationId` (optional) | the chat; returned unchanged |
+| `conversationId` (optional) | the chat, for the logs; not returned |
 
-The response is an `execution` section with typed outputs, as agreed in dg-app-ui#421: a
-`markdown` answer, plus `errors` for datasets that could not be read. Failures use the DataGEMS common error
-format (dg-feature-tracking#9).
+The response is the Gateway's `InDataExplore` model, the one `in-data-explore` returns
+today, so the Gateway can return it as it comes: a `markdown` entry from the agent, or,
+for a question on ERA5-Land alone, in-dataset discovery's rows as a `table` entry with
+its SQL. Datasets that could not be used are failed entries. Failures use the DataGEMS
+common error format (dg-feature-tracking#9).
 
-> **Status: v1.0.0, first release.** An LLM agent on SCAYLE answers from the selected
+> **Status: v1.1.0.** An LLM agent on SCAYLE answers from the selected
 > datasets: it keeps those the caller may search, reads their profiles from DMM, plans,
 > and answers with two tools, `tabular_qa` (SQL over a dataset's tables) and `text_qa`
 > (passages from cross-dataset discovery). Changes per version: [CHANGELOG.md](CHANGELOG.md).

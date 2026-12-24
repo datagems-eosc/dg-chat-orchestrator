@@ -36,7 +36,7 @@ caller holds a **search grant** on it: `dg_ds-search` or `dg_ds-power-search`.
 | `dg_user`, `dg_dataset-curator` | The context roles on each selected dataset, read from the Gateway API (`GET {GATEWAY_API_URL}/api/principal/me/context-grants/dataset?id=...`) with the caller's token. They include the grants of the caller's groups. `dg_dataset-curator` covers processing operations, not search |
 
 - A dataset without a search grant is left out before anything about it is read, and
-  listed in `execution.errors` as `DATASET_NOT_ALLOWED`. The answer uses the others.
+  returned as failed entries with `error.code` `DATASET_NOT_ALLOWED`. The answer uses the others.
 - When no selected dataset is left, the request gets `403 NO_DATASET_ALLOWED`.
 - When the Gateway cannot be asked, the request gets `424 GATEWAY_ERROR`: an outage is
   not reported as missing permissions, and no dataset is read.

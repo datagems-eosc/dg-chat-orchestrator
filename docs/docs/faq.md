@@ -11,8 +11,7 @@ DMM is the platform's entry point to MoMa and offers the profile as Croissant
 permissions apply.
 
 **Why are some of my datasets missing from the answer?**
-Their profiles could not be read: see `execution.errors` in the response (the answer is
-then `partial`) and [Status & Error Codes](error-codes.md).
+Their profiles could not be read: see the failed entries (`status` 1) in the response, with their `error` and [Status & Error Codes](error-codes.md).
 
 **Which LLM does it use?**
 `AGENT_MODEL` on SCAYLE, `qwen3.8-flash-next` by default. The agent needs a model that

@@ -56,10 +56,13 @@ Every 4XX and 5XX response has a JSON body in the DataGEMS common error format
 
 These come back as **200**:
 
-- **The datasets do not cover the question:** the `markdown` output says what they do not
+- **The datasets do not cover the question:** the `markdown` entry says what they do not
   cover.
-- **A selected dataset cannot be used or read:** the answer uses the others,
-  `execution.status` is `partial`, and `execution.errors` has an entry for it:
+- **In-dataset discovery cannot answer an ERA5-Land question:** a failed entry
+  (`status` 1) with its `message`.
+- **A selected dataset cannot be used or read:** the answer uses the others, and a
+  failed entry (`status` 1, `result.kind` 0) carries the user's `message` and the error
+  as `error`:
 
 ```json
 {

@@ -5,19 +5,34 @@ the commits since the previous tag and the issues of the milestone named like th
 
 ## v1.1.0
 
+### Breaking changes
+
+- **The response of `POST /api/v1/answer` is the Gateway's `InDataExplore` model**, the
+  one `POST /api/search/in-data-explore` returns today (dg-app-api
+  `Model/InDataExplore.cs`), instead of the `execution` section. The Gateway can call
+  this service in place of in-dataset discovery's `explore` and return the answer as
+  it comes, and the UI reads it as it reads `in-data-explore`.
+  - The agent's answer is one entry with a `markdown` result (`kind` 2), which the UI
+    reads already; the Gateway's model needs that result type added.
+  - A dataset that could not be used (no search grant, profile not readable) is a
+    failed entry (`status` 1) with a `message` and the error as `error`. `status` is 0
+    while one entry succeeded. The response is still 200.
+  - `conversationId` is no longer returned: the Gateway keeps the conversation.
+
 ### Added
 
 - **ERA5-Land questions go to in-dataset discovery.** When the only dataset of a question
   is ERA5-Land, `POST /api/v1/answer` sends the question to in-dataset discovery's
   weather agent (`GET /explore`, ZHAW) instead of the agent. That agent finds the places
-  named in the question and writes SQL for the ERA5-Land database. The response keeps
-  its shape: one `markdown` output with the rows found and the SQL that was run. A
-  question IDD cannot answer gets "The Era5land data cannot answer this question.".
-  Any other selection, with or without ERA5-Land, goes to the agent as before.
+  named in the question and writes SQL for the ERA5-Land database. Its answer is built
+  as the Gateway's `InDataExplorationBuilder` builds it: the SQL in `process.sql`, every
+  row in a `table` result (`kind` 1), the coordinates in `data.InputParams`. A question
+  IDD cannot answer is a failed entry with IDD's `message`. Any other selection, with or
+  without ERA5-Land, goes to the agent as before.
   - A dataset is ERA5-Land when its profile names the database `ERA5LAND_DATABASE`
     (`ds_era5_land`). All copies of the dataset on dev name it.
   - The grant check runs first, so a selection that is ERA5-Land only after datasets
-    without a grant are left out also goes to IDD, with `status: partial`.
+    without a grant are left out also goes to IDD, with a failed entry for each of them.
   - Off when `IDD_BASE_URL` is empty. New settings: `IDD_BASE_URL`, `IDD_VERIFY_SSL`,
     `IDD_TIMEOUT` (180 s), `ERA5LAND_DATABASE`.
   - New error code `IDD_ERROR` (424). A 401 from IDD is a 401, an IDD timeout is

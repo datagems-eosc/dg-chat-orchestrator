@@ -19,8 +19,14 @@ def ask(client, **body):
     return client.post("/api/v1/answer", json=payload)
 
 
-def outputs(body):
-    return {output["id"]: output for output in body["execution"]["outputs"]}
+def answer_markdown(body) -> str:
+    [entry] = [e for e in body["entries"] if e["status"] == 0]
+    assert (entry["result"]["kind"], entry["result"]["kindName"]) == (2, "Markdown")
+    return entry["result"]["markdown"]
+
+
+def failed_entries(body) -> list[dict]:
+    return [e for e in body["entries"] if e["status"] == 1]
 
 
 def test_returns_the_agents_markdown_answer(client, fake_llm):
@@ -28,21 +34,24 @@ def test_returns_the_agents_markdown_answer(client, fake_llm):
 
     assert response.status_code == 200
     body = response.json()
-    assert body["conversationId"] == CONVERSATION
-    assert body["execution"]["status"] == "complete"
-    assert body["execution"]["errors"] == []
-    answer = outputs(body)["answer"]
+    assert (body["question"], body["status"], body["statusName"]) == (
+        "Mean temperature in Athens in 2020?",
+        0,
+        "Success",
+    )
+    assert failed_entries(body) == []
     # The fake model plans "ok", then answers "ok" without calling a tool
-    assert (answer["type"], answer["data"]) == ("markdown", "ok")
+    assert answer_markdown(body) == "ok"
     assert "Athens weather" in fake_llm.calls[0]["messages"][0]["content"]  # profile summary
 
 
 def test_the_conversation_id_is_optional_and_steps_are_not_returned(client):
     body = ask(client).json()
 
-    assert "conversationId" not in body
-    assert set(body) == {"execution"}
-    assert set(body["execution"]) == {"status", "outputs", "errors"}
+    # The Gateway's InDataExplore: the Gateway keeps the conversation
+    assert set(body) == {"question", "status", "statusName", "entries"}
+    [entry] = body["entries"]
+    assert set(entry) == {"process", "result", "status", "statusName"}
 
 
 def test_snake_case_names_are_not_accepted(client, fake_dmm):
@@ -58,7 +67,7 @@ def test_passages_in_the_request_are_ignored(client):
     response = ask(client, chunks=[chunk])
 
     assert response.status_code == 200
-    assert "passage" not in outputs(response.json())["answer"]["data"]
+    assert "passage" not in answer_markdown(response.json())
 
 
 def test_profiles_are_read_with_the_callers_token(client, fake_dmm):
@@ -101,16 +110,18 @@ def test_an_unreadable_dataset_is_a_partial_answer_not_a_failure(client, fake_dm
     response = ask(client, datasetIds=[DATASET_A, DATASET_B], conversationId=CONVERSATION)
 
     assert response.status_code == 200
-    execution = response.json()["execution"]
-    assert execution["status"] == "partial"
-    [error] = execution["errors"]
+    body = response.json()
+    assert body["status"] == 0  # the other dataset answered
+    [failed] = failed_entries(body)
+    assert failed["result"]["kind"] == 0 and failed["result"]["message"]
+    error = failed["error"]
     assert error["source"] == "dg-chat-orchestrator"
     assert error["code"] == code
     assert error["visibility"] == "user"
     assert error["context"] == {"datasetId": DATASET_B}
     assert error["causes"] == [cause]
     assert error["correlationId"] == response.headers[CORRELATION_HEADER]
-    assert DATASET_B not in outputs(response.json())["answer"]["data"]
+    assert DATASET_B not in answer_markdown(body)
 
 
 @pytest.mark.parametrize(

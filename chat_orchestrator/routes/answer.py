@@ -13,19 +13,17 @@ from chat_orchestrator.clients import (
     IddError,
     IddTimeout,
 )
-from chat_orchestrator.clients.dmm import dataset_name
-from chat_orchestrator.era5land import explore_markdown, explore_succeeded, is_era5land
+from chat_orchestrator.era5land import explore_succeeded, is_era5land
 from chat_orchestrator.errors import ErrorCode, ServiceError, Visibility, error_object
 from chat_orchestrator.grants import ANSWER_GRANTS, denied_datasets
-from chat_orchestrator.logging_setup import logger
-from chat_orchestrator.schemas import (
-    AnswerRequest,
-    AnswerResponse,
-    ErrorInfo,
-    Execution,
-    ExecutionStatus,
-    MarkdownOutput,
+from chat_orchestrator.in_data_explore import (
+    InDataExplore,
+    from_execution,
+    from_idd,
+    with_errors,
 )
+from chat_orchestrator.logging_setup import logger
+from chat_orchestrator.schemas import AnswerRequest, ErrorInfo
 
 # IDD's error code for a question its weather pipeline cannot ground in the data
 IDD_UNANSWERABLE = "QUESTION_UNANSWERABLE"
@@ -55,7 +53,7 @@ def _not_allowed(dataset_id) -> ErrorInfo:
 
 async def _era5land_answer(
     request: Request, body: AnswerRequest, dataset_id: UUID, caller: Caller
-) -> AnswerResponse | None:
+) -> InDataExplore | None:
     """IDD's answer when the only dataset is ERA5-Land; None sends the question to the
     agent (another dataset, IDD not configured, or a profile that cannot be read: the
     agent then reports it)."""
@@ -72,7 +70,6 @@ async def _era5land_answer(
     if not is_era5land(profile, settings.era5land_database):
         return None
 
-    name = dataset_name(profile) or "ERA5-Land"
     started = time.perf_counter()
     try:
         result = await idd.explore(body.question, caller.token)
@@ -87,7 +84,9 @@ async def _era5land_answer(
     except IddError as exc:
         logger.warning("In-dataset discovery failed", error=str(exc), status=exc.status_code)
         if exc.status_code == 400 and exc.code == IDD_UNANSWERABLE:
-            result = {"status": "error"}
+            # Shown as the Gateway shows a query IDD ran without result: a failed entry
+            message = exc.causes[0].get("message") if exc.causes else None
+            result = {"sql_results": {"status": "error", "message": message}}
         elif exc.status_code == 401:
             raise ServiceError(
                 401,
@@ -110,13 +109,7 @@ async def _era5land_answer(
         idd_message=result.get("message"),
         latency_ms=round((time.perf_counter() - started) * 1000),
     )
-    return AnswerResponse(
-        conversation_id=body.conversation_id,
-        execution=Execution(
-            status=ExecutionStatus.COMPLETE,
-            outputs=[MarkdownOutput(id="answer", data=explore_markdown(result, name))],
-        ),
-    )
+    return from_idd(result, body.question)
 
 
 def _error(description: str) -> dict:
@@ -125,7 +118,7 @@ def _error(description: str) -> dict:
 
 @router.post(
     "/answer",
-    response_model=AnswerResponse,
+    response_model=InDataExplore,
     response_model_exclude_none=True,
     summary="Answer a question from the selected datasets",
     responses={
@@ -156,29 +149,31 @@ async def answer_question(
     agent: AnswerAgent = Depends(get_agent),
     gateway: GatewayClient = Depends(get_gateway),
     caller: Caller = Depends(require_caller),
-) -> AnswerResponse:
+) -> InDataExplore:
     """
     Answer the user's question from the datasets selected for it.
 
+    The response is the Gateway's `InDataExplore` model, the one
+    `POST /api/search/in-data-explore` returns from in-dataset discovery, so the
+    Gateway can return it as it comes. `entries` holds the answer:
+
+    - **ERA5-Land alone** (its profile names the ERA5-Land database): the question goes
+      to in-dataset discovery's weather agent. One entry: the SQL it ran in
+      `process.sql.query`, its rows as a `table` result (`kind` 1), and the
+      coordinates it used in `data.InputParams`. A question it cannot answer is a
+      failed entry (`status` 1) with a `message`.
+    - **Any other selection**: an LLM answers step by step with two tools, `text_qa`
+      (searches cross-dataset discovery in one dataset and answers from the passages
+      found) and `tabular_qa` (read-only SQL over the tables of one dataset). One
+      entry with a `markdown` result (`kind` 2): the answer, in Markdown without raw
+      HTML.
+
     A dataset is used only when the caller holds `dg_ds-search` or
     `dg_ds-power-search` on it (callers with `dg_admin` or `dg_system` are not
-    checked). Each dataset's profile is then read from DMM with the caller's token. A
-    dataset that cannot be used or read is listed in `execution.errors`,
-    `execution.status` is then `partial`, and the answer uses the others. That is not
-    a failure: the response is still 200.
-
-    `execution.outputs` holds a `markdown` output (id `answer`): the answer, in
-    Markdown without raw HTML. When the datasets do not cover the question, it says
-    what they do not cover.
-
-    An LLM answers step by step with two tools: `text_qa` (searches cross-dataset
-    discovery in one dataset and answers from the passages found) and `tabular_qa`
-    (read-only SQL over the tables of one dataset).
-
-    When the only dataset left is ERA5-Land (its profile names the ERA5-Land
-    database), the question goes to in-dataset discovery's weather agent instead,
-    and the answer is the rows it found and the SQL it ran. The response has the same
-    shape.
+    checked). Its profile is then read from DMM with the caller's token. A dataset
+    that cannot be used or read is a failed entry with a `message` and its `error` in
+    the common error format, and the answer uses the others. That is not a failure:
+    the response is still 200, with `status` 0 while one entry succeeded.
 
     Errors use the DataGEMS common error format; the codes are listed in the docs.
     """
@@ -208,15 +203,10 @@ async def answer_question(
         )
 
     allowed = [d for d in body.dataset_ids if d not in denied]
-    response = None
+    explore = None
     if len(allowed) == 1:
-        response = await _era5land_answer(request, body, allowed[0], caller)
-    if response is None:
-        response = (
-            await agent.run(body.model_copy(update={"dataset_ids": allowed}), caller.token)
-        ).response
-    if denied:
-        execution = response.execution
-        execution.errors = [_not_allowed(d) for d in denied] + execution.errors
-        execution.status = ExecutionStatus.PARTIAL
-    return response
+        explore = await _era5land_answer(request, body, allowed[0], caller)
+    if explore is None:
+        run = await agent.run(body.model_copy(update={"dataset_ids": allowed}), caller.token)
+        explore = from_execution(body.question, run.response.execution)
+    return with_errors(explore, [_not_allowed(d) for d in denied])

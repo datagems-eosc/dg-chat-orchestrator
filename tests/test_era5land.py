@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from chat_orchestrator.auth import TokenVerifier
 from chat_orchestrator.clients import IddClient, IddError, IddTimeout
-from chat_orchestrator.era5land import explore_markdown, is_era5land
+from chat_orchestrator.era5land import is_era5land
+from chat_orchestrator.in_data_explore import from_idd
 from chat_orchestrator.main import create_app
 
 from .conftest import DATASET_A, FakeCdd, FakeDmm, FakeGateway, FakeLLM, make_settings
@@ -97,25 +98,98 @@ def ask(client, dataset_ids, **headers):
     )
 
 
-def answer_text(response) -> str:
-    [output] = response.json()["execution"]["outputs"]
-    assert (output["id"], output["type"]) == ("answer", "markdown")
-    return output["data"]
+def entries(response) -> list[dict]:
+    return response.json()["entries"]
 
 
-def test_era5land_alone_is_answered_by_idd():
+def markdown(response) -> str:
+    [entry] = [e for e in entries(response) if e["status"] == 0]
+    assert (entry["result"]["kind"], entry["result"]["kindName"]) == (2, "Markdown")
+    return entry["result"]["markdown"]
+
+
+def test_era5land_alone_is_answered_by_idd_as_the_gateway_builds_it():
     idd, llm = FakeIdd(), FakeLLM()
     with make(idd, llm) as client:
         response = ask(client, [ERA5])
 
     assert response.status_code == 200
-    assert response.json()["execution"]["status"] == "complete"
-    assert response.json()["execution"]["errors"] == []
-    text = answer_text(response)
-    assert "| avg_tmean_celsius |" in text and "10.4402" in text
-    assert f"```sql\n{SQL}\n```" in text
+    body = response.json()
+    assert (body["question"], body["status"], body["statusName"]) == (QUESTION, 0, "Success")
+    [entry] = body["entries"]
+    assert entry["status"] == 0
+    assert entry["process"] == {"kind": 1, "kindName": "Sql", "sql": {"query": SQL}}
+    assert entry["result"] == {
+        "kind": 1,
+        "kindName": "Table",
+        "table": {
+            "columns": [{"columnNumber": 0, "name": "avg_tmean_celsius"}],
+            "rows": [
+                {
+                    "rowNumber": 0,
+                    "cells": [{"column": "avg_tmean_celsius", "value": 10.440176525011736}],
+                }
+            ],
+        },
+    }
     assert idd.calls == [{"question": QUESTION, "token": None}]
     assert llm.calls == []  # the agent did not run
+
+
+def test_the_response_is_what_the_gateway_returns_for_the_same_idd_answer():
+    # IDD's GET /explore and the Gateway's in-data-explore `result`, both from dev on
+    # 2026-12-24 for the same question
+    idd_answer = {
+        "question": QUESTION,
+        "sql_pattern": None,
+        "input_params": None,
+        "reasoning": "dail;validator",
+        "sql_query": SQL,
+        "sql_results": {"status": "success", "data": [{"avg_tmean_celsius": 10.440176525011736}]},
+        "inference_time_s": 23.872,
+        "db_fetch_time_s": 0.336,
+        "status": "success",
+        "message": "Successfully generated SQL query on the first attempt.",
+        "params": {"points": [{"lon": "8.5", "lat": "47.4"}]},
+        "model_name": "Qwen3.8-Flash-Next",
+        "output_params": None,
+    }
+    gateway_result = {
+        "question": QUESTION,
+        "data": {"InputParams": None},
+        "status": 0,
+        "statusName": "Success",
+        "entries": [
+            {
+                "process": {
+                    "kind": 1,
+                    "sql": {"reasoning": "dail;validator", "query": SQL},
+                    "kindName": "Sql",
+                },
+                "result": {
+                    "kind": 1,
+                    "table": {
+                        "columns": [{"columnNumber": 0, "name": "avg_tmean_celsius"}],
+                        "rows": [
+                            {
+                                "rowNumber": 0,
+                                "cells": [
+                                    {"column": "avg_tmean_celsius", "value": 10.440176525011736}
+                                ],
+                            }
+                        ],
+                    },
+                    "kindName": "Table",
+                },
+                "status": 0,
+                "statusName": "Success",
+            }
+        ],
+    }
+    with make(FakeIdd(idd_answer)) as client:
+        response = ask(client, [ERA5])
+
+    assert response.json() == gateway_result
 
 
 @pytest.mark.parametrize("dataset_ids", [[ERA5, DATASET_A], [DATASET_A]])
@@ -125,7 +199,10 @@ def test_any_other_selection_goes_to_the_agent(dataset_ids):
         response = ask(client, dataset_ids)
 
     assert response.status_code == 200
-    assert answer_text(response) == "ok"  # the fake model's answer
+    assert markdown(response) == "ok"  # the fake model's answer
+    [entry] = entries(response)
+    assert entry["process"] == {"kind": 0, "kindName": "None"}
+    assert "data" not in response.json()
     assert idd.calls == []
     assert llm.calls
 
@@ -135,7 +212,7 @@ def test_without_idd_configured_era5land_goes_to_the_agent():
     with make(None, llm) as client:
         response = ask(client, [ERA5])
 
-    assert answer_text(response) == "ok"
+    assert markdown(response) == "ok"
     assert llm.calls
 
 
@@ -149,22 +226,35 @@ def test_a_profile_that_cannot_be_read_goes_to_the_agent_which_reports_it():
     assert response.json()["code"] == "NO_DATASET_READABLE"
 
 
-def test_a_question_idd_cannot_answer_says_so():
+def test_a_question_idd_cannot_answer_is_a_failed_entry_with_its_message():
     idd = FakeIdd()
-    idd.error = idd_error(400, "QUESTION_UNANSWERABLE")
+    idd.error = idd_error(400, "QUESTION_UNANSWERABLE", "The question cannot be answered.")
     with make(idd) as client:
         response = ask(client, [ERA5])
 
     assert response.status_code == 200
-    assert answer_text(response) == "The Era5land data cannot answer this question."
+    body = response.json()
+    assert (body["status"], body["statusName"]) == (1, "Error")
+    [entry] = body["entries"]
+    assert (entry["status"], entry["statusName"]) == (1, "Error")
+    assert entry["result"] == {
+        "kind": 0,
+        "kindName": "None",
+        "message": "The question cannot be answered.",
+    }
 
 
-def test_an_idd_result_without_rows_says_it_cannot_answer():
-    idd = FakeIdd({"status": "error", "message": "no valid SQL", "sql_query": None})
+def test_an_idd_result_without_rows_is_a_failed_entry_with_the_sql():
+    idd = FakeIdd(
+        {"sql_query": SQL, "sql_results": {"status": "error", "message": "no rows", "data": []}}
+    )
     with make(idd) as client:
         response = ask(client, [ERA5])
 
-    assert answer_text(response) == "The Era5land data cannot answer this question."
+    [entry] = entries(response)
+    assert entry["status"] == 1
+    assert entry["process"]["sql"] == {"query": SQL}
+    assert entry["result"] == {"kind": 0, "kindName": "None", "message": "no rows"}
 
 
 def test_an_idd_failure_is_a_424_with_its_error_in_causes():
@@ -218,9 +308,12 @@ def test_era5land_left_alone_by_the_grant_check_goes_to_idd_and_reports_the_othe
         response = ask(client, [ERA5, DATASET_A], Authorization=f"Bearer {token}")
 
     assert response.status_code == 200
-    execution = response.json()["execution"]
-    assert execution["status"] == "partial"
-    assert [e["code"] for e in execution["errors"]] == ["DATASET_NOT_ALLOWED"]
+    body = response.json()
+    assert body["status"] == 0  # one entry succeeded
+    denied, answered = body["entries"]
+    assert denied["status"] == 1 and denied["error"]["code"] == "DATASET_NOT_ALLOWED"
+    assert denied["result"]["message"].startswith("One of the selected datasets")
+    assert answered["result"]["kind"] == 1
     assert idd.calls == [{"question": QUESTION, "token": token}]
 
 
@@ -240,11 +333,12 @@ def test_is_era5land_reads_the_database_name():
     assert not is_era5land({"name": "files only", "distribution": []}, "ds_era5_land")
 
 
-def test_explore_markdown_caps_the_rows():
-    rows = [{"day": i, "t": i / 2} for i in range(60)]
+def test_every_idd_row_is_returned():
+    rows = [{"day": i, "t": i / 2} for i in range(600)]
     result = {"sql_query": "SELECT 1", "sql_results": {"status": "success", "data": rows}}
-    text = explore_markdown(result, "Era5land")
-    assert text.startswith("50 row(s), more rows were cut off\n| day | t |")
+    table = from_idd(result, "q").entries[0].result.table
+    assert [c.name for c in table.columns] == ["day", "t"]
+    assert len(table.rows) == 600 and table.rows[-1].row_number == 599
 
 
 # IddClient against a stand-in IDD

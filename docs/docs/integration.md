@@ -10,7 +10,7 @@ template. Names marked *suggested* are the owning team's choice.
 
     An LLM agent answers. The contract, authentication and dataset access are in
     place, so the integration can be built and tested now. The response shape follows
-    dg-app-ui#421 and dg-feature-tracking#4, which are still being agreed.
+    the Gateway's `InDataExplore` model, which `in-data-explore` returns today.
 
 ## The Flow
 
@@ -38,13 +38,20 @@ sequenceDiagram
     CO->>DMM: GET /api/v1/dataset/get/{id} (same token)
     DMM-->>CO: profiles the user may see
     CO->>CDD: POST /search/ per text step (same token)
-    CO-->>GW: execution (outputs, errors), or a common-format error
-    GW-->>UI: execution, passed through
+    CO-->>GW: InDataExplore, or a common-format error
+    GW-->>UI: InDataExplore, as it came
 ```
 
 Today the last step is `POST /api/search/in-data-explore`, which calls in-dataset
-discovery's `explore`. The chat orchestrator replaces that call for questions; the steps
-before it stay as they are.
+discovery's `explore` and turns its answer into `InDataExplore`. The chat orchestrator
+replaces that call for questions, and answers in `InDataExplore` itself, so the
+Gateway's new endpoint is a copy of `in-data-explore` that returns the service's
+answer as it comes. The steps before it stay as they are.
+
+Note that `in-data-explore` sends in-dataset discovery only the question: `/explore`
+always queries the ERA5-Land database, whatever datasets are selected, and checks no
+dataset grants. This service checks the grants and sends ERA5-Land questions there only
+when ERA5-Land is the only dataset.
 
 ## The Service's API
 
@@ -74,7 +81,7 @@ Content-Type: application/json
 
 | Field | Required | Limits | Notes |
 |---|---|---|---|
-| `conversationId` | no | UUID | Returned unchanged |
+| `conversationId` | no | UUID | For the logs; not returned |
 | `question` | yes | 1 to 4000 characters | The user's text as typed, not intent disambiguation's `search_query` |
 | `datasetIds` | yes | 1 to 20 UUIDs | The datasets selected for this question, sent with every question; duplicates are dropped |
 
@@ -83,9 +90,12 @@ the question each step must answer.
 
 ### Response
 
-An `execution` section with typed outputs: a `markdown` answer. A dataset that cannot be
-read makes the answer `partial`, with an entry in `execution.errors`; it is not a failure.
-Fields and examples: [API Overview](api-overview.md). Clients must ignore outputs and fields they do not know.
+The Gateway's `InDataExplore` model (`question`, `data`, `status`, `statusName`,
+`entries`). An agent answer is a `markdown` entry (`result.kind` 2); an ERA5-Land answer
+is a `table` entry (`result.kind` 1) with its SQL in `process.sql.query`, built as the
+Gateway's `InDataExplorationBuilder` builds it. A dataset that cannot be used is a failed
+entry (`status` 1) with a `message`; it is not a failure. Fields and examples:
+[API Overview](api-overview.md). Clients must ignore fields and kinds they do not know.
 
 ### Errors
 
@@ -95,7 +105,7 @@ language model in `causes`. Codes: [Status & Error Codes](error-codes.md).
 
 | Status | When | Gateway handling |
 |---|---|---|
-| 200 | An answer was produced, possibly `partial` | Pass `execution` through |
+| 200 | An answer was produced; some entries may have failed | Return it as `result`, as `in-data-explore` does |
 | 401 | Token missing, expired, wrong issuer, or without the `dg-chat-orchestrator` audience | A configuration problem (AAI scope); forward as an underpinning failure |
 | 403 | Token without `dg_user` or a privileged realm role (`FORBIDDEN`), or no search grant on any selected dataset (`NO_DATASET_ALLOWED`) | `NO_DATASET_ALLOWED` should not happen behind the Gateway's own dataset check; forward it (`visibility: user`) |
 | 422 | Invalid body | Validate in the Gateway's lookup validator first |
@@ -113,7 +123,7 @@ language model in `causes`. Codes: [Status & Error Codes](error-codes.md).
 3. It then reads the user's context grants on the selected datasets from the Gateway
    (`GET /api/principal/me/context-grants/dataset`, with **the same token**) and keeps
    the datasets the user holds `dg_ds-search` or `dg_ds-power-search` on. The others are
-   reported in `execution.errors` as `DATASET_NOT_ALLOWED`. Callers with `dg_admin` or
+   reported as failed entries with `error.code` `DATASET_NOT_ALLOWED`. Callers with `dg_admin` or
    `dg_system` are not checked.
 4. The service forwards **the same token** to DMM to read each dataset's profile. DMM
    requires the audience `data-model-management-api` and passes the token on to MoMa,
@@ -140,22 +150,22 @@ grant query needs. It also has `in-dataset-discovery` (checked 2026-12-24).
 
 ## Gateway Changes (dg-app-api)
 
-Each step copies what exists for intent disambiguation, in the file named.
+A new endpoint that is a copy of `SearchController.SimpleExploreAsync`
+(`POST /api/search/in-data-explore`), calling this service instead of in-dataset
+discovery. The response needs no builder: it is already `InDataExplore`.
 
 | # | What | Template |
 |---|---|---|
-| 1 | Configuration file `service-chat-orchestrator.json` *(suggested)*, see below | `Configuration/service-intent-disambiguation.json` |
-| 2 | Load it in `Program.cs` (the three `AddJsonFileInPaths` lines) | `Program.cs`, "service intent disambiguation" |
-| 3 | Register the service in `Startup.cs` | `.AddIntentDisambiguationServices(...)` |
-| 4 | `ChatOrchestratorHttpService` *(suggested)*: token exchange, POST, correlation header, error mapping | `App/Service/IntentDisambiguation/IntentDisambiguationHttpService.cs` |
-| 5 | Request/response models with the JSON names above (camelCase) | `App/Service/IntentDisambiguation/Model/` |
-| 6 | A permission, e.g. `CanExecuteChatOrchestrator` *(suggested)*, in `permissions.json` | `CanExecuteIntentDisambiguation` |
-| 7 | Dataset check: the user may use every requested dataset id | `DisambiguateIntentAsync`, `EffectiveContextAffiliatedDatasets` |
-| 8 | Endpoint under `/api/search`, e.g. `POST /api/search/answer` *(suggested)*, with lookup validator and censor | `SearchController.DisambiguateIntentAsync` / `SimpleExploreAsync` |
-| 9 | Conversation entries: a query and a response kind, versioned payloads | `ConversationMessageKind`, `IntentDisambiguation*ConversationEntry` |
-| 10 | Accounting resource | `KnownResources.IntentDisambiguation`, `AccountingInfo` |
-| 11 | `UnderpinningServiceType` value and its name `dg-chat-orchestrator` in `ErrorHandlingMiddleware`; forward its common-format errors in `causes` | `UnderpinningServiceType.IntentDisambiguation` |
-| 12 | `ChatOrchestratorBaseUrl` *(suggested)* in the dev and prod ConfigMaps | `IntentDisambiguationBaseUrl` in `dg-app-api-deployment-*` |
+| 1 | Configuration file `service-chat-orchestrator.json` *(suggested)*, see below | `Configuration/service-in-data-exploration.json` |
+| 2 | Load it in `Program.cs` and register the service in `Startup.cs` | the in-data exploration lines |
+| 3 | `ChatOrchestratorHttpService` *(suggested)*: token exchange (scope `datagems`), `POST api/v1/answer` with `{question, datasetIds}`, correlation header, error mapping | `InDataExplorationHttpService.ExploreAsync` |
+| 4 | Deserialize the body into `App.Model.InDataExplore` as it is (apply the request's `project` fields if wanted) | instead of `InDataExplorationResponse` and `InDataExplorationBuilder` |
+| 5 | **Add a Markdown result subtype** to `InDataExplore.cs`: `InDataExploreResultKind.Markdown = 2`, `InDataExploreResultMarkdownEntry` with `Markdown`, and its `SubTypeConverterMap`. The UI already reads it (`readAnswer.ts`, kind 2) | `InDataExploreResultTableEntry` |
+| 6 | Endpoint, e.g. `POST /api/search/answer` *(suggested)*, with the same lookup (`query`, `datasetIds`, `conversationOptions`, `project`), validator and censor | `SimpleExploreAsync`, `InDataExplorationLookup` |
+| 7 | Conversation entries: reuse the in-data explore query and response entries, or copy them | `InDataExploreQueryConversationEntry`, `InDataSimpleExploreResponseConversationEntry` |
+| 8 | A permission and an accounting resource | `KnownResources.InDataExploration` |
+| 9 | `UnderpinningServiceType` value and its name `dg-chat-orchestrator` in `ErrorHandlingMiddleware`; forward its common-format errors in `causes` | `UnderpinningServiceType.InDataExploration` |
+| 10 | `ChatOrchestratorBaseUrl` *(suggested)* in the dev and prod ConfigMaps | `InDataExplorationBaseUrl` in `dg-app-api-deployment-*` |
 
 Configuration, following the intent disambiguation file:
 
@@ -182,16 +192,17 @@ mock-data runs), and stop with `ANSWER_TIMEOUT` after
 
 ## UI Changes (dg-app-ui)
 
-Tracked in dg-app-ui#421. In `src/components/Chat/Chat.tsx`:
+Tracked in dg-app-ui#421. The response reaches the UI in the shape `in-data-explore`
+returns, so `parseSearchInDataExploreResponse` and `readAnswer` read it as they are:
+tables with their SQL (kind 1), Markdown answers (kind 2) and the map coordinates
+(`data.InputParams`).
 
-- **Every question** (intent `question`): call the new Gateway endpoint with the user's
-  text and the datasets selected at that moment, instead of `searchInDataExplore`.
-- **Render** each output of `execution.outputs` by `type`: `markdown` with the existing
-  Markdown component (raw HTML is dropped).
-- **Partial answers:** for each entry of `execution.errors` with `visibility: user`, a
-  short note under the answer.
+- **Every question** (intent `question`): call the new Gateway endpoint with the same
+  payload as `searchInDataExplore`, in `src/hooks/useApi.ts` and
+  `src/components/Chat/Chat.tsx`.
+- **Failed entries** (`status` 1) are skipped by `readAnswer` today (`hasMissingPart`).
+  *Suggested:* show their `result.message` as a short note under the answer.
 - **Errors:** the common error format, as Chat already handles it (#411).
-- Add the API call next to `searchInDataExplore` in `src/hooks/useApi.ts`.
 
 Dataset search (intent `dataset_search`) is unchanged.
 
@@ -217,8 +228,8 @@ curl -s $BASE/api/v1/answer \
        "datasetIds": ["<dataset id>"]}'
 ```
 
-A dataset id the token's user may not see comes back as a `DATASET_NOT_ALLOWED` entry in
-`execution.errors`, with `execution.status: partial`.
+A dataset id the token's user may not search comes back as a failed entry with
+`error.code` `DATASET_NOT_ALLOWED`; the other datasets still answer.
 
 ## Checklist
 
@@ -226,8 +237,9 @@ A dataset id the token's user may not see comes back as a `DATASET_NOT_ALLOWED` 
 |---|---|
 | ATHENA RC | Deploy `v0.1.0` on dev (Vault path `athenarc/dg-chat-orchestrator` with the SCAYLE credentials); later prod |
 | AAI administrators | `dg-chat-orchestrator` client in the `datagems` scope, `dev` and `app` realms |
-| Gateway (CITE) | Steps 1 to 12 above |
-| UI | Call the new endpoint for every question; render the outputs by type (dg-app-ui#421) |
+| Gateway (CITE) | Steps 1 to 10 above |
+| Gateway (CITE) | The Markdown result subtype (kind 2) in `InDataExplore` |
+| UI | Call the new endpoint for every question, with the `in-data-explore` payload (dg-app-ui#421) |
 | ATHENA RC | Deploy the new image to dev once DMM and CDD access are checked (S3 mount, `/tmp` volume, memory) |
 
 ## Open Questions
@@ -237,7 +249,7 @@ A dataset id the token's user may not see comes back as a `DATASET_NOT_ALLOWED` 
    errors follow the operator specification (O3, O4).
 2. **CDD in the answering flow:** dg-feature-tracking#4 says CDD is not called per
    sub-question; `text_qa` searches it for each text step.
-3. **Table outputs:** return the `tabular_qa` results as `table` outputs, beside the
+3. **Table outputs:** return the `tabular_qa` results as `table` entries, beside the
    Markdown answer; with `sql` only when DMM can run it as is.
 4. **Follow-ups**: should a follow-up carry the earlier turns (questions and answers)?
    The request has no field for them yet.

@@ -7,15 +7,16 @@ This is the documentation site for the Chat Orchestrator service. The service is
 
 When a user asks the DataGEMS chat a **question**, rather than asking for datasets, the
 platform needs an answer computed from the datasets the user selected. This service
-produces that answer: it takes the question and the selected datasets, and replies with
-typed outputs, starting with a Markdown answer.
+produces that answer: it takes the question and the selected datasets, and replies in
+the Gateway's `InDataExplore` model, the one the chat reads today.
 
-!!! note "Status: v1.0.0, first release"
+!!! note "Status: v1.1.0"
 
     An LLM agent on SCAYLE answers from the selected datasets, as described in
-    [Architecture](architecture.md). The answer is one Markdown output. Typed table
-    outputs (with the SQL that produced them) and suggested datasets are planned for
-    the next releases, as agreed for the chat (dg-app-ui#421).
+    [Architecture](architecture.md), as one Markdown entry. Questions on ERA5-Land
+    alone go to in-dataset discovery's weather agent and come back as a table with its
+    SQL. Table entries for the agent's own queries and suggested datasets are planned
+    for the next releases (dg-app-ui#421).
 
 ## Where It Sits
 
@@ -43,8 +44,9 @@ flowchart LR
 
 ## Key Features
 
-- **Typed outputs** in an `execution` section: a Markdown answer and the datasets used;
-  errors in the DataGEMS common error format.
+- **The Gateway's `InDataExplore` model**: a Markdown entry from the agent, or a table
+  entry with its SQL from in-dataset discovery (ERA5-Land alone), so the Gateway can
+  return it as it comes; errors in the DataGEMS common error format.
 - **The user's permissions apply**: only datasets the user holds a search grant on are
   used, and profiles and passages are read with the user's own token.
 - **Tool-using agent**: an LLM that plans, then calls `text_qa` (passages from

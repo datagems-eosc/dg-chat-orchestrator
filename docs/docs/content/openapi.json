@@ -12,7 +12,7 @@
           "Answer"
         ],
         "summary": "Answer a question from the selected datasets",
-        "description": "Answer the user's question from the datasets selected for it.\n\nA dataset is used only when the caller holds `dg_ds-search` or\n`dg_ds-power-search` on it (callers with `dg_admin` or `dg_system` are not\nchecked). Each dataset's profile is then read from DMM with the caller's token. A\ndataset that cannot be used or read is listed in `execution.errors`,\n`execution.status` is then `partial`, and the answer uses the others. That is not\na failure: the response is still 200.\n\n`execution.outputs` holds a `markdown` output (id `answer`): the answer, in\nMarkdown without raw HTML. When the datasets do not cover the question, it says\nwhat they do not cover.\n\nAn LLM answers step by step with two tools: `text_qa` (searches cross-dataset\ndiscovery in one dataset and answers from the passages found) and `tabular_qa`\n(read-only SQL over the tables of one dataset).\n\nWhen the only dataset left is ERA5-Land (its profile names the ERA5-Land\ndatabase), the question goes to in-dataset discovery's weather agent instead,\nand the answer is the rows it found and the SQL it ran. The response has the same\nshape.\n\nErrors use the DataGEMS common error format; the codes are listed in the docs.",
+        "description": "Answer the user's question from the datasets selected for it.\n\nThe response is the Gateway's `InDataExplore` model, the one\n`POST /api/search/in-data-explore` returns from in-dataset discovery, so the\nGateway can return it as it comes. `entries` holds the answer:\n\n- **ERA5-Land alone** (its profile names the ERA5-Land database): the question goes\n  to in-dataset discovery's weather agent. One entry: the SQL it ran in\n  `process.sql.query`, its rows as a `table` result (`kind` 1), and the\n  coordinates it used in `data.InputParams`. A question it cannot answer is a\n  failed entry (`status` 1) with a `message`.\n- **Any other selection**: an LLM answers step by step with two tools, `text_qa`\n  (searches cross-dataset discovery in one dataset and answers from the passages\n  found) and `tabular_qa` (read-only SQL over the tables of one dataset). One\n  entry with a `markdown` result (`kind` 2): the answer, in Markdown without raw\n  HTML.\n\nA dataset is used only when the caller holds `dg_ds-search` or\n`dg_ds-power-search` on it (callers with `dg_admin` or `dg_system` are not\nchecked). Its profile is then read from DMM with the caller's token. A dataset\nthat cannot be used or read is a failed entry with a `message` and its `error` in\nthe common error format, and the answer uses the others. That is not a failure:\nthe response is still 200, with `status` 0 while one entry succeeded.\n\nErrors use the DataGEMS common error format; the codes are listed in the docs.",
         "operationId": "answer_question_api_v1_answer_post",
         "requestBody": {
           "content": {
@@ -30,7 +30,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnswerResponse"
+                  "$ref": "#/components/schemas/InDataExplore"
                 }
               }
             }
@@ -201,7 +201,7 @@
               }
             ],
             "title": "Conversationid",
-            "description": "The chat this question belongs to; returned unchanged."
+            "description": "The chat this question belongs to, for the logs. The Gateway keeps the conversation."
           },
           "question": {
             "type": "string",
@@ -238,45 +238,75 @@
           }
         ]
       },
-      "AnswerResponse": {
+      "Cell": {
         "properties": {
-          "conversationId": {
+          "column": {
+            "type": "string",
+            "title": "Column"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "column"
+        ],
+        "title": "Cell"
+      },
+      "Column": {
+        "properties": {
+          "columnNumber": {
+            "type": "integer",
+            "title": "Columnnumber"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "columnNumber",
+          "name"
+        ],
+        "title": "Column"
+      },
+      "Entry": {
+        "properties": {
+          "process": {
+            "$ref": "#/components/schemas/Process"
+          },
+          "result": {
+            "$ref": "#/components/schemas/Result"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "statusName": {
+            "type": "string",
+            "title": "Statusname"
+          },
+          "error": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "$ref": "#/components/schemas/ErrorInfo"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Conversationid"
-          },
-          "execution": {
-            "$ref": "#/components/schemas/Execution"
+            "description": "Failed entries only: why, in the common error format. Not in the Gateway's model."
           }
         },
         "type": "object",
         "required": [
-          "execution"
+          "process",
+          "result",
+          "status",
+          "statusName"
         ],
-        "title": "AnswerResponse",
-        "examples": [
-          {
-            "conversationId": "7d0c4f6e-2b1a-4c9e-9f3d-5a8e1c2b7d40",
-            "execution": {
-              "errors": [],
-              "outputs": [
-                {
-                  "data": "### Mean temperature in Athens, 2020\n\n...",
-                  "id": "answer",
-                  "type": "markdown"
-                }
-              ],
-              "status": "complete"
-            }
-          }
-        ]
+        "title": "Entry"
       },
       "ErrorInfo": {
         "properties": {
@@ -373,67 +403,302 @@
         "title": "ErrorInfo",
         "description": "An error in the common error format (dg-feature-tracking#9)."
       },
-      "Execution": {
+      "InDataExplore": {
         "properties": {
-          "status": {
-            "$ref": "#/components/schemas/ExecutionStatus",
-            "description": "`partial` when part of the input could not be used, e.g. a dataset that could not be read; the reasons are in `errors`."
-          },
-          "outputs": {
-            "items": {
-              "$ref": "#/components/schemas/MarkdownOutput"
-            },
-            "type": "array",
-            "title": "Outputs"
-          },
-          "errors": {
-            "items": {
-              "$ref": "#/components/schemas/ErrorInfo"
-            },
-            "type": "array",
-            "title": "Errors",
-            "description": "Problems that did not stop the answer."
-          }
-        },
-        "type": "object",
-        "required": [
-          "status",
-          "outputs"
-        ],
-        "title": "Execution"
-      },
-      "ExecutionStatus": {
-        "type": "string",
-        "enum": [
-          "complete",
-          "partial"
-        ],
-        "title": "ExecutionStatus"
-      },
-      "MarkdownOutput": {
-        "properties": {
-          "id": {
+          "question": {
             "type": "string",
-            "title": "Id"
-          },
-          "type": {
-            "type": "string",
-            "const": "markdown",
-            "title": "Type",
-            "default": "markdown"
+            "title": "Question"
           },
           "data": {
-            "type": "string",
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Data",
-            "description": "The answer, in Markdown, without raw HTML."
+            "description": "`InputParams`: the coordinates in-dataset discovery used, as it returned them (ERA5-Land answers only)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status",
+            "description": "0 when at least one entry succeeded, else 1."
+          },
+          "statusName": {
+            "type": "string",
+            "title": "Statusname"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "type": "array",
+            "title": "Entries"
           }
         },
         "type": "object",
         "required": [
-          "id",
-          "data"
+          "question",
+          "status",
+          "statusName",
+          "entries"
         ],
-        "title": "MarkdownOutput"
+        "title": "InDataExplore",
+        "examples": [
+          {
+            "data": {},
+            "entries": [
+              {
+                "process": {
+                  "kind": 1,
+                  "kindName": "Sql",
+                  "sql": {
+                    "query": "SELECT AVG(tmean) - 273.15 AS ..."
+                  }
+                },
+                "result": {
+                  "kind": 1,
+                  "kindName": "Table",
+                  "table": {
+                    "columns": [
+                      {
+                        "columnNumber": 0,
+                        "name": "avg_tmean_celsius"
+                      }
+                    ],
+                    "rows": [
+                      {
+                        "cells": [
+                          {
+                            "column": "avg_tmean_celsius",
+                            "value": 10.44
+                          }
+                        ],
+                        "rowNumber": 0
+                      }
+                    ]
+                  }
+                },
+                "status": 0,
+                "statusName": "Success"
+              }
+            ],
+            "question": "What was the average mean temperature in Zurich in 2020?",
+            "status": 0,
+            "statusName": "Success"
+          },
+          {
+            "entries": [
+              {
+                "process": {
+                  "kind": 0,
+                  "kindName": "None"
+                },
+                "result": {
+                  "kind": 2,
+                  "kindName": "Markdown",
+                  "markdown": "### Highest temperature in 2017\n\n..."
+                },
+                "status": 0,
+                "statusName": "Success"
+              }
+            ],
+            "question": "Which station recorded the highest temperature in 2017?",
+            "status": 0,
+            "statusName": "Success"
+          }
+        ]
+      },
+      "Process": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProcessKind"
+          },
+          "kindName": {
+            "type": "string",
+            "title": "Kindname"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SqlGeneration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "kindName"
+        ],
+        "title": "Process",
+        "description": "How the result was found: ``kind`` 1 (``Sql``) with the SQL, or 0 (``None``)."
+      },
+      "ProcessKind": {
+        "type": "integer",
+        "enum": [
+          0,
+          1
+        ],
+        "title": "ProcessKind"
+      },
+      "Result": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ResultKind"
+          },
+          "kindName": {
+            "type": "string",
+            "title": "Kindname"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Table"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown",
+            "description": "Markdown without raw HTML."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "kindName"
+        ],
+        "title": "Result",
+        "description": "``kind`` 1 (``Table``) with ``table``, 2 (``Markdown``) with ``markdown``, or 0\n(``None``) with only a ``message``."
+      },
+      "ResultKind": {
+        "type": "integer",
+        "enum": [
+          0,
+          1,
+          2
+        ],
+        "title": "ResultKind"
+      },
+      "Row": {
+        "properties": {
+          "rowNumber": {
+            "type": "integer",
+            "title": "Rownumber"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/Cell"
+            },
+            "type": "array",
+            "title": "Cells"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rowNumber",
+          "cells"
+        ],
+        "title": "Row"
+      },
+      "SqlGeneration": {
+        "properties": {
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query",
+            "description": "The SQL that was run."
+          }
+        },
+        "type": "object",
+        "title": "SqlGeneration"
+      },
+      "Status": {
+        "type": "integer",
+        "enum": [
+          0,
+          1
+        ],
+        "title": "Status"
+      },
+      "Table": {
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/Column"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "columns",
+          "rows"
+        ],
+        "title": "Table"
       }
     },
     "securitySchemes": {

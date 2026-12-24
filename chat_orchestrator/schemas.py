@@ -51,7 +51,9 @@ class AnswerRequest(BaseModel):
     )
 
     conversation_id: UUID | None = Field(
-        default=None, description="The chat this question belongs to; returned unchanged."
+        default=None,
+        description="The chat this question belongs to, for the logs. The Gateway "
+        "keeps the conversation.",
     )
     question: str = Field(
         min_length=1, max_length=MAX_QUESTION_LENGTH, description="The user's question."

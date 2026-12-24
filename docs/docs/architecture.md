@@ -5,7 +5,8 @@
 | Module | Role |
 |---|---|
 | `routes/answer.py` | `POST /api/v1/answer`: validates the request and the caller, calls the agent |
-| `schemas.py` | The request and the `execution` response (camelCase names, typed outputs) |
+| `schemas.py` | The request (camelCase names), and the agent's internal result |
+| `in_data_explore.py` | The response: the Gateway's `InDataExplore` model, built from the agent's answer or from in-dataset discovery's |
 | `errors.py` | Errors in the common error format: the codes, the handlers for every 4XX/5XX, and the `causes` built from DMM, cross-dataset discovery and SCAYLE |
 | `agent/agent.py` | The answer agent: loads profiles, plans, calls the tools step by step, writes the answer |
 | `agent/prompts.py` | What the agent tells the LLM |
@@ -46,11 +47,11 @@ sequenceDiagram
         end
     end
     CO->>CO: delete the request's results and table databases
-    CO-->>GW: execution: Markdown answer, datasets used, errors
+    CO-->>GW: InDataExplore: a Markdown entry, failed entries for unusable datasets
 ```
 
 A dataset whose profile cannot be read (no permission, not found, DMM down) is left out
-and listed in `execution.errors`, with `status: partial`. The request still succeeds;
+and becomes a failed entry with its error. The request still succeeds;
 only when no dataset can be read does it fail (`NO_DATASET_READABLE`).
 
 ## ERA5-Land Questions
@@ -74,7 +75,7 @@ sequenceDiagram
     DMM-->>CO: profile: its database is ds_era5_land
     CO->>IDD: GET /explore?question=... (caller's token)
     IDD-->>CO: SQL and the rows it returned
-    CO-->>GW: execution: Markdown answer (rows table, SQL)
+    CO-->>GW: InDataExplore: a table entry with the SQL, as the Gateway builds it
 ```
 
 - A dataset is ERA5-Land when its profile names the database `ERA5LAND_DATABASE`
@@ -83,10 +84,11 @@ sequenceDiagram
 - Any other selection goes to the agent: ERA5-Land with other datasets, or other
   datasets only. So does ERA5-Land when `IDD_BASE_URL` is empty, or when its profile
   cannot be read (the agent then reports that).
-- The response has the same shape as the agent's: one `markdown` output with the rows
-  (at most 50) and the SQL IDD ran. When IDD cannot answer (`QUESTION_UNANSWERABLE`, or
-  no rows from a query), the output says so. The Gateway and the UI do not see which
-  path answered.
+- The response is `InDataExplore`, built from IDD's answer exactly as the Gateway's
+  `InDataExplorationBuilder` builds it for `in-data-explore`: the SQL in
+  `process.sql`, every row in a `table` result, the coordinates in `data.InputParams`.
+  When IDD cannot answer (`QUESTION_UNANSWERABLE`, or a query without rows), the entry
+  fails with IDD's `message`. The Gateway and the UI do not see which path answered.
 - IDD's `GET /explore` does not check dataset grants. This service checks them before
   calling it, with the caller's token, which IDD needs with its audience
   (`in-dataset-discovery`).
@@ -107,7 +109,7 @@ flowchart TD
     R --> L{Step limit reached?}
     L -->|no| P
     L -->|yes| F
-    P -->|final answer| F[execution: Markdown answer]
+    P -->|final answer| F[InDataExplore: Markdown entry]
 ```
 
 | Tool | Input | Answers from |
