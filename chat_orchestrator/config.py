@@ -62,13 +62,13 @@ class Settings:
     cdd_search_mode: str = "sparse"
     cdd_top_k: int = 10
 
-    # In-dataset discovery (IDD): questions on the ERA5-Land dataset alone go to its
-    # weather agent (GET /explore). Empty: every question goes to the agent.
-    idd_base_url: str = ""
-    idd_verify_ssl: bool = True
-    idd_timeout: float = 180.0
-    # The database a profile must name for the dataset to count as ERA5-Land
+    # Questions on the ERA5-Land dataset alone go to in-dataset discovery's weather
+    # agent, as an AP through DMM (POST /api/v1/in-dataset-discovery/explore).
+    # The database a profile must name for the dataset to count as ERA5-Land; empty:
+    # every question goes to the agent
     era5land_database: str = "ds_era5_land"
+    # How long DMM may take to run the AP (in-dataset discovery and the query)
+    era5land_timeout: float = 180.0
 
     agent_max_steps: int = 8
     agent_time_budget: float = 180.0
@@ -131,10 +131,8 @@ class Settings:
             cdd_timeout=float(_env("CDD_TIMEOUT", "30")),
             cdd_search_mode=_env("CDD_SEARCH_MODE", "sparse").lower(),
             cdd_top_k=int(_env("CDD_TOP_K", "10")),
-            idd_base_url=_env("IDD_BASE_URL"),
-            idd_verify_ssl=_env_bool("IDD_VERIFY_SSL", True),
-            idd_timeout=float(_env("IDD_TIMEOUT", "180")),
             era5land_database=_env("ERA5LAND_DATABASE", "ds_era5_land"),
+            era5land_timeout=float(_env("ERA5LAND_TIMEOUT", "180")),
             agent_max_steps=int(_env("AGENT_MAX_STEPS", "8")),
             agent_time_budget=float(_env("AGENT_TIME_BUDGET", "180")),
             agent_max_tokens=int(_env("AGENT_MAX_TOKENS", "4096")),

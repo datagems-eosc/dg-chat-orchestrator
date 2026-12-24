@@ -62,7 +62,9 @@ finds the places named in the question (Wikidata and OpenStreetMap), turns them 
 grid coordinates and writes SQL for the ERA5-Land database, with examples and an
 ontology made for it. The agent has none of this, and ERA5-Land's tables are too large
 for it to explore. So when ERA5-Land is the only dataset left after the grant check,
-the endpoint calls IDD instead of the agent:
+the endpoint runs IDD instead of the agent. It does so as the platform runs IDD: as an
+Analytical Pattern (AP) sent to DMM, which calls IDD, runs the query and keeps the AP
+in its AP log.
 
 ```mermaid
 sequenceDiagram
@@ -74,8 +76,11 @@ sequenceDiagram
     CO->>CO: validate token, check the dataset grant
     CO->>DMM: GET /api/v1/dataset/get/{id}?format=croissant (caller's token)
     DMM-->>CO: profile: its database is ds_era5_land
-    CO->>IDD: GET /explore?question=... (caller's token)
-    IDD-->>CO: SQL and the rows it returned
+    CO->>DMM: POST /api/v1/in-dataset-discovery/explore {"ap": ...} (caller's token)
+    DMM->>IDD: POST /explore4ap (the AP)
+    IDD-->>DMM: the AP with the SQL, and its answer (metadata)
+    DMM->>DMM: run the SQL, store the result and the AP (AP log)
+    DMM-->>CO: {"ap": ..., "metadata": IDD's answer}
     CO-->>GW: InDataExplore: a table entry with the SQL, as the Gateway builds it
 ```
 
@@ -83,16 +88,27 @@ sequenceDiagram
   (`ds_era5_land`), the rule IDD itself uses. There are several copies of the dataset,
   and they all name it.
 - Any other selection goes to the agent: ERA5-Land with other datasets, or other
-  datasets only. So does ERA5-Land when `IDD_BASE_URL` is empty, or when its profile
-  cannot be read (the agent then reports that).
+  datasets only. So does ERA5-Land when `ERA5LAND_DATABASE` is empty, or when its
+  profile cannot be read (the agent then reports that). The profile read for this check
+  is given to the agent, so DMM is asked for it once.
+- The AP has one question: a User node (the caller's Keycloak id, which the AP log
+  searches by), a Task, the AP, an NLQ operator with the question, the dataset and its
+  database connection (from the profile), and the SQL operator and output file that IDD
+  and DMM fill in. Task, AP and operators get new ids on every question, because the
+  AP log refuses ids it already holds.
 - The response is `InDataExplore`, built from IDD's answer exactly as the Gateway's
   `InDataExplorationBuilder` builds it for `in-data-explore`: the SQL in
   `process.sql`, every row in a `table` result, the coordinates in `data.InputParams`.
-  When IDD cannot answer (`QUESTION_UNANSWERABLE`, or a query without rows), the entry
-  fails with IDD's `message`. The Gateway and the UI do not see which path answered.
-- IDD's `GET /explore` does not check dataset grants. This service checks them before
-  calling it, with the caller's token, which IDD needs with its audience
-  (`in-dataset-discovery`).
+  `metadata` has the fields of IDD's `GET /explore`, which the Gateway calls today.
+  When IDD cannot answer (`QUESTION_UNANSWERABLE`, which DMM returns as a 424 with
+  IDD's error in `causes`, or a query without rows), the entry fails with IDD's
+  `message`. When DMM cannot run the query again (HTTP 207), IDD's answer is still
+  returned, and DMM stores no AP. The Gateway and the UI do not see which path answered.
+- The caller's token is forwarded to DMM, and by DMM to IDD, which needs it with both
+  audiences (`data-model-management-api`, `in-dataset-discovery`). This service checks
+  the dataset grant first, and IDD checks it again.
+- DMM runs one query at a time for the whole platform, so a busy DMM makes these
+  answers slower. On dev an answer takes 25 to 45 s.
 
 ## The Answer Agent
 

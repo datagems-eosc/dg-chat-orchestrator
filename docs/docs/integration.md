@@ -51,7 +51,8 @@ answer as it comes. The steps before it stay as they are.
 Note that `in-data-explore` sends in-dataset discovery only the question: `/explore`
 always queries the ERA5-Land database, whatever datasets are selected, and checks no
 dataset grants. This service checks the grants and sends ERA5-Land questions there only
-when ERA5-Land is the only dataset.
+when ERA5-Land is the only dataset, as an Analytical Pattern through DMM, which keeps
+it in its AP log.
 
 ## The Service's API
 
@@ -138,11 +139,12 @@ language model in `causes`. Codes: [Status & Error Codes](error-codes.md).
    step found). CDD requires the audience `cross-dataset-discovery-api` and the role
    `dg_user`, and searches only datasets the user may search.
 
-6. When the only dataset left is ERA5-Land, the service forwards **the same token** to
-   in-dataset discovery's weather agent (`GET /explore`) instead of running the agent.
-   IDD requires the audience `in-dataset-discovery` and a realm role (`dg_user`,
-   `dg_admin` or `dg_system`). It does not check dataset grants on this endpoint: step 3
-   already did. See [Architecture](architecture.md#era5-land-questions).
+6. When the only dataset left is ERA5-Land, the service sends DMM an Analytical Pattern
+   with **the same token** (`POST /api/v1/in-dataset-discovery/explore`) instead of
+   running the agent. DMM forwards it to in-dataset discovery's `explore4ap`, which
+   requires the audience `in-dataset-discovery` and a realm role (`dg_user`, `dg_admin`
+   or `dg_system`), and checks the dataset grant again. See
+   [Architecture](architecture.md#era5-land-questions).
 
 So the exchanged token must carry `dg-chat-orchestrator`, `data-model-management-api`,
 `cross-dataset-discovery-api` and, for ERA5-Land questions, `in-dataset-discovery`. Adding a `dg-chat-orchestrator` client to the

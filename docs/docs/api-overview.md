@@ -8,7 +8,7 @@ All paths are relative to the service's base URL, e.g.
 | POST | `/api/v1/answer` | Bearer | Answer a question from the given datasets |
 | GET | `/` | none | Liveness |
 | GET | `/monitoring/ready` | none | Readiness; depends on neither SCAYLE nor DMM |
-| GET | `/monitoring/health-check` | none | SCAYLE, model, DMM, CDD and (when set) IDD status; always 200 |
+| GET | `/monitoring/health-check` | none | SCAYLE, model, DMM and CDD status; always 200 |
 | GET | `/swagger`, `/redoc`, `/openapi.json` | none | API documentation |
 
 ## POST /api/v1/answer

@@ -94,13 +94,16 @@ class AnswerAgent:
         request: AnswerRequest,
         token: str | None,
         steps: list[Step] | None = None,
+        profiles: dict[UUID, dict[str, Any]] | None = None,
     ) -> AgentRun:
-        """Answer the request. Pass ``steps`` to see them even when it fails."""
+        """Answer the request. Pass ``steps`` to see them even when it fails, and
+        ``profiles`` already read from DMM (in the agent's format) so they are not read
+        again."""
         started = time.perf_counter()
         steps = [] if steps is None else steps
         try:
             async with asyncio.timeout(self._time_budget):
-                response = await self._answer(request, token, steps, started)
+                response = await self._answer(request, token, steps, started, profiles or {})
         except TimeoutError as exc:
             steps.append(answer_step(len(steps) + 1, "Out of time", ok=False))
             raise ServiceError(
@@ -121,9 +124,14 @@ class AnswerAgent:
         return AgentRun(response=response, steps=steps)
 
     async def _answer(
-        self, request: AnswerRequest, token: str | None, steps: list[Step], started: float
+        self,
+        request: AnswerRequest,
+        token: str | None,
+        steps: list[Step],
+        started: float,
+        known: dict[UUID, dict[str, Any]],
     ) -> AnswerResponse:
-        profiles, failures = await self._load_profiles(request.dataset_ids, token)
+        profiles, failures = await self._load_profiles(request.dataset_ids, token, known)
         if not profiles:
             raise ServiceError(
                 424,
@@ -354,11 +362,18 @@ class AnswerAgent:
     # Profiles
 
     async def _load_profiles(
-        self, dataset_ids: list[UUID], token: str | None
+        self,
+        dataset_ids: list[UUID],
+        token: str | None,
+        known: dict[UUID, dict[str, Any]] | None = None,
     ) -> tuple[dict[UUID, dict[str, Any]], list[tuple[UUID, DmmError]]]:
-        """The profiles that could be read, and why the others could not."""
+        """The profiles that could be read, and why the others could not; ``known``
+        profiles are not read again."""
+        known = known or {}
 
         async def load(dataset_id: UUID) -> dict[str, Any] | DmmError:
+            if dataset_id in known:
+                return known[dataset_id]
             try:
                 return await self._profiles.get_dataset(
                     str(dataset_id), token, profile_format=self._profile_format

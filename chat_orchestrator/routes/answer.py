@@ -1,20 +1,19 @@
 import time
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 
 from chat_orchestrator.agent import AnswerAgent
 from chat_orchestrator.auth import Caller, require_caller
-from chat_orchestrator.clients import (
-    DmmError,
-    GatewayClient,
-    GatewayError,
-    IddClient,
-    IddError,
-    IddTimeout,
-)
+from chat_orchestrator.clients import DmmError, DmmTimeout, GatewayClient, GatewayError
 from chat_orchestrator.clients.dmm import dataset_name
-from chat_orchestrator.era5land import explore_succeeded, is_era5land
+from chat_orchestrator.era5land import (
+    era5land_ap,
+    era5land_connection,
+    explore_succeeded,
+    user_node_id,
+)
 from chat_orchestrator.errors import ErrorCode, ServiceError, Visibility, error_object
 from chat_orchestrator.grants import ANSWER_GRANTS, denied_datasets
 from chat_orchestrator.in_data_explore import (
@@ -26,8 +25,11 @@ from chat_orchestrator.in_data_explore import (
 from chat_orchestrator.logging_setup import logger
 from chat_orchestrator.schemas import AnswerRequest, ErrorInfo
 
-# IDD's error code for a question its weather pipeline cannot ground in the data
+# In-dataset discovery, as DMM names it in ``causes``; its error code for a question
+# its weather pipeline cannot ground in the data
+IDD_SOURCE = "in-dataset-discovery"
 IDD_UNANSWERABLE = "QUESTION_UNANSWERABLE"
+CROISSANT = "croissant"
 
 router = APIRouter(prefix="/api/v1", tags=["Answer"])
 
@@ -53,28 +55,24 @@ def _not_allowed(dataset_id) -> ErrorInfo:
 
 
 async def _era5land_answer(
-    request: Request, body: AnswerRequest, dataset_id: UUID, caller: Caller
-) -> InDataExplore | None:
-    """IDD's answer when the only dataset is ERA5-Land; None sends the question to the
-    agent (another dataset, IDD not configured, or a profile that cannot be read: the
-    agent then reports it)."""
-    idd: IddClient | None = request.app.state.idd
-    if idd is None:
-        return None
+    request: Request,
+    body: AnswerRequest,
+    dataset_id: UUID,
+    profile: dict[str, Any],
+    connection: str,
+    caller: Caller,
+) -> InDataExplore:
+    """In-dataset discovery's answer, as an AP through DMM, for a question on ERA5-Land
+    alone (``connection``: the id of its database connection)."""
     settings = request.app.state.settings
-    try:
-        profile = await request.app.state.dmm.get_dataset(
-            str(dataset_id), caller.token, profile_format="croissant"
-        )
-    except DmmError:
-        return None
-    if not is_era5land(profile, settings.era5land_database):
-        return None
+    dmm = request.app.state.dmm
 
+    ap = era5land_ap(body.question, str(dataset_id), connection, user_node_id(caller.claims))
     started = time.perf_counter()
     try:
-        result = await idd.explore(body.question, caller.token)
-    except IddTimeout as exc:
+        content = await dmm.explore_in_dataset(ap, caller.token, timeout=settings.era5land_timeout)
+        result = content["metadata"]
+    except DmmTimeout as exc:
         raise ServiceError(
             504,
             ErrorCode.ANSWER_TIMEOUT,
@@ -82,12 +80,15 @@ async def _era5land_answer(
             visibility=Visibility.USER,
             causes=exc.causes,
         ) from exc
-    except IddError as exc:
-        logger.warning("In-dataset discovery failed", error=str(exc), status=exc.status_code)
-        if exc.status_code == 400 and exc.code == IDD_UNANSWERABLE:
+    except DmmError as exc:
+        logger.warning(
+            "In-dataset discovery through DMM failed", error=str(exc), status=exc.status_code
+        )
+        if exc.cause_code(IDD_SOURCE) == IDD_UNANSWERABLE:
             # Shown as the Gateway shows a query IDD ran without result: a failed entry
-            message = exc.causes[0].get("message") if exc.causes else None
-            result = {"sql_results": {"status": "error", "message": message}}
+            cause = next(c for c in exc.causes if c.get("source") == IDD_SOURCE)
+            content = {}
+            result = {"sql_results": {"status": "error", "message": cause.get("message")}}
         elif exc.status_code == 401:
             raise ServiceError(
                 401,
@@ -103,11 +104,16 @@ async def _era5land_answer(
                 "The weather data service could not answer the question.",
                 causes=exc.causes,
             ) from exc
+    if content.get("query_error"):
+        # IDD answered, but DMM could not run the query again to store it: the answer
+        # is IDD's, and DMM stored no AP
+        logger.warning("DMM did not store the in-dataset discovery result")
     logger.info(
-        "Answered by in-dataset discovery",
+        "Answered by in-dataset discovery through DMM",
         dataset=str(dataset_id),
         answered=explore_succeeded(result),
         idd_message=result.get("message"),
+        stored=not content.get("query_error") and bool(content),
         latency_ms=round((time.perf_counter() - started) * 1000),
     )
     return from_idd(result, body.question, dataset_name(profile) or str(dataset_id))
@@ -209,9 +215,28 @@ async def answer_question(
 
     allowed = [d for d in body.dataset_ids if d not in denied]
     explore = None
-    if len(allowed) == 1:
-        explore = await _era5land_answer(request, body, allowed[0], caller)
+    known: dict[UUID, dict[str, Any]] = {}
+    settings = request.app.state.settings
+    if len(allowed) == 1 and settings.era5land_database:
+        # One dataset: is it ERA5-Land? Its profile, read here, is given to the agent
+        # when the agent reads the same format, so DMM is asked once
+        try:
+            profile = await request.app.state.dmm.get_dataset(
+                str(allowed[0]), caller.token, profile_format=CROISSANT
+            )
+        except DmmError:
+            profile = None  # the agent reads it again and reports why it failed
+        if profile is not None:
+            connection = era5land_connection(profile, settings.era5land_database)
+            if connection is not None:
+                explore = await _era5land_answer(
+                    request, body, allowed[0], profile, connection, caller
+                )
+            elif (settings.dmm_profile_format or "").lower() == CROISSANT:
+                known[allowed[0]] = profile
     if explore is None:
-        run = await agent.run(body.model_copy(update={"dataset_ids": allowed}), caller.token)
+        run = await agent.run(
+            body.model_copy(update={"dataset_ids": allowed}), caller.token, profiles=known
+        )
         explore = from_execution(body.question, run.response.execution, run.steps)
     return with_errors(explore, [_not_allowed(d) for d in denied])

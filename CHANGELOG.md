@@ -21,10 +21,12 @@ the commits since the previous tag and the issues of the milestone named like th
 
 ### Added
 
-- **ERA5-Land questions go to in-dataset discovery.** When the only dataset of a question
-  is ERA5-Land, `POST /api/v1/answer` sends the question to in-dataset discovery's
-  weather agent (`GET /explore`, ZHAW) instead of the agent. That agent finds the places
-  named in the question and writes SQL for the ERA5-Land database. Its answer is built
+- **ERA5-Land questions go to in-dataset discovery, through DMM.** When the only dataset
+  of a question is ERA5-Land, `POST /api/v1/answer` sends DMM an Analytical Pattern for
+  it (`POST /api/v1/in-dataset-discovery/explore`) instead of running the agent. DMM
+  calls in-dataset discovery's weather agent (`explore4ap`, ZHAW), which finds the
+  places named in the question and writes SQL for the dataset's database; DMM then runs
+  the query, stores the result and keeps the AP in its AP log. The answer is built
   as the Gateway's `InDataExplorationBuilder` builds it: the SQL in `process.sql`, every
   row in a `table` result (`kind` 1), the coordinates in `data.InputParams`. A question
   IDD cannot answer is a failed entry with IDD's `message`. Any other selection, with or
@@ -33,11 +35,15 @@ the commits since the previous tag and the issues of the milestone named like th
     (`ds_era5_land`). All copies of the dataset on dev name it.
   - The grant check runs first, so a selection that is ERA5-Land only after datasets
     without a grant are left out also goes to IDD, with a failed entry for each of them.
-  - Off when `IDD_BASE_URL` is empty. New settings: `IDD_BASE_URL`, `IDD_VERIFY_SSL`,
-    `IDD_TIMEOUT` (180 s), `ERA5LAND_DATABASE`.
-  - New error code `IDD_ERROR` (424). A 401 from IDD is a 401, an IDD timeout is
-    `504 ANSWER_TIMEOUT`.
-  - The health check reports `idd` when `IDD_BASE_URL` is set.
+  - The AP's User node is the caller's Keycloak id, so DMM's AP log finds it by user.
+    Task, AP and operators get new ids on every question.
+  - Off when `ERA5LAND_DATABASE` is empty. New settings: `ERA5LAND_DATABASE`,
+    `ERA5LAND_TIMEOUT` (180 s).
+  - New error code `IDD_ERROR` (424), with DMM's and IDD's errors in `causes`. A 401
+    from DMM is a 401, a timeout is `504 ANSWER_TIMEOUT`. When DMM cannot run the query
+    itself (HTTP 207), IDD's answer is still returned.
+  - For a question on one dataset, the profile read for the ERA5-Land check is given to
+    the agent, so DMM is asked for it once.
 - **`steps` in the response of `POST /api/v1/answer`**: how the answer was found. One step
   per action: the plan, each tool call with its input and its output or error, and the
   answer with why the agent stopped. An ERA5-Land answer has one step, the call to
@@ -46,9 +52,10 @@ the commits since the previous tag and the issues of the milestone named like th
 
 ### Dependencies
 
-- In-dataset discovery `GET /explore` (v1.9.0). The caller's token is forwarded, so it
-  must carry the `in-dataset-discovery` audience. IDD does not check dataset grants on
-  this endpoint; this service does, before calling it.
+- DMM `POST /api/v1/in-dataset-discovery/explore`, and behind it in-dataset discovery
+  `POST /explore4ap` (v1.9.0). The caller's token is forwarded to DMM and by DMM to IDD,
+  so it must carry the `in-dataset-discovery` audience too. IDD checks the dataset
+  grant again.
 
 ## v1.0.0
 

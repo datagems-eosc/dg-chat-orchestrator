@@ -43,11 +43,11 @@ Every 4XX and 5XX response has a JSON body in the DataGEMS common error format
 | `NOT_FOUND` | 404 | system | Unknown path | |
 | `METHOD_NOT_ALLOWED` | 405 | system | Wrong HTTP method | |
 | `GATEWAY_ERROR` | 424 | system | The caller's dataset grants could not be read from the Gateway API. `causes` holds the Gateway's error. It is not reported as missing permissions | Retry later |
-| `IDD_ERROR` | 424 | system | ERA5-Land question only: in-dataset discovery could not be reached or failed. `causes` holds its error (for example `UPSTREAM_UNAVAILABLE` when its language model is down) | Retry later |
+| `IDD_ERROR` | 424 | system | ERA5-Land question only: DMM or in-dataset discovery behind it could not be reached or failed. `causes` holds DMM's error, then IDD's (for example `UPSTREAM_UNAVAILABLE` when its language model is down) | Retry later |
 | `NO_DATASET_READABLE` | 424 | user | None of the selected datasets could be read. `context.datasetIds` lists them; `causes` holds DMM's errors | Select other datasets |
 | `LLM_UNAVAILABLE` | 424 | system | The language model could not be reached, refused the call, or stopped before writing a reply. `causes` says which | Retry later |
 | `LLM_TIMEOUT` | 504 | system | The language model did not answer in time | Retry later |
-| `ANSWER_TIMEOUT` | 504 | user | The answer took longer than `AGENT_TIME_BUDGET` seconds, or, for an ERA5-Land question, in-dataset discovery took longer than `IDD_TIMEOUT` | Ask a narrower question |
+| `ANSWER_TIMEOUT` | 504 | user | The answer took longer than `AGENT_TIME_BUDGET` seconds, or, for an ERA5-Land question, DMM and in-dataset discovery took longer than `ERA5LAND_TIMEOUT` | Ask a narrower question |
 | `IDENTITY_PROVIDER_UNAVAILABLE` | 503 | system | The AAI signing keys could not be fetched, so the token could not be checked | Retry shortly |
 | `INTERNAL_ERROR` | 500 | system | An unexpected error | Report the correlation id |
 | `UPSTREAM_ERROR` | (in `causes`) | system | A called service that gave no error in the common format: `scayle-llm`, or the Gateway, DMM, cross-dataset discovery and in-dataset discovery when they answer otherwise | |

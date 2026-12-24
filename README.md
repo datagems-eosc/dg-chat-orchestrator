@@ -98,8 +98,8 @@ authentication on, without `OIDC_ISSUER` and `GATEWAY_API_URL`.
 | `AGENT_MODEL` | `qwen3.8-flash-next` | Model ids are case sensitive and get renamed |
 | `DMM_BASE_URL` | none | In Kubernetes: `http://data-model-management-service.univr.svc.cluster.local:5000` |
 | `CDD_BASE_URL` | none | In Kubernetes: `http://cross-dataset-discovery-api-service.athenarc.svc.cluster.local:8000` |
-| `IDD_BASE_URL` | empty | In-dataset discovery, for questions on ERA5-Land alone. In Kubernetes: `http://in-dataset-discovery.zhaw.svc.cluster.local:8080`. Empty sends them to the agent |
-| `IDD_TIMEOUT`, `ERA5LAND_DATABASE` | `180`, `ds_era5_land` | |
+| `ERA5LAND_DATABASE` | `ds_era5_land` | Questions on ERA5-Land alone go to in-dataset discovery as an AP through DMM. Empty sends them to the agent |
+| `ERA5LAND_TIMEOUT` | `180` | Seconds DMM may take for such a question |
 | `DMM_VERIFY_SSL`, `DMM_TIMEOUT` | `true`, `30` | |
 | `DMM_PROFILE_FORMAT` | `croissant` | Empty for the raw MoMa graph |
 | `ENABLE_AUTH` | `true` | Require a DataGEMS AAI bearer token and check dataset grants; `false` for local runs only |
