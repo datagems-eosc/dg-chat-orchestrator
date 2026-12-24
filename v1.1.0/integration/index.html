@@ -1375,7 +1375,7 @@ language model in <code>causes</code>. Codes: <a href="../error-codes/">Status &
 </tr>
 <tr>
 <td>424</td>
-<td>The dataset grants could not be read from the Gateway, none of the datasets could be read, or the language model could not be used</td>
+<td>The dataset grants could not be read from the Gateway, none of the datasets could be read, the language model could not be used, or DMM or in-dataset discovery failed on an ERA5-Land question (<code>IDD_ERROR</code>)</td>
 <td>Forward the error, with its causes</td>
 </tr>
 <tr>
@@ -1385,7 +1385,7 @@ language model in <code>causes</code>. Codes: <a href="../error-codes/">Status &
 </tr>
 <tr>
 <td>504</td>
-<td>The answer, or the language model, took too long</td>
+<td>The answer, the language model, or DMM and in-dataset discovery took too long. Answers take 5 to 50 s on dev, at most 180 s, so the Gateway's timeout for this call should be above 180 s</td>
 <td>Forward the error</td>
 </tr>
 </tbody>
@@ -1519,8 +1519,13 @@ tables with their SQL (kind 1), Markdown answers (kind 2) and the map coordinate
 <li><strong>Every question</strong> (intent <code>question</code>): call the new Gateway endpoint with the same
   payload as <code>searchInDataExplore</code>, in <code>src/hooks/useApi.ts</code> and
   <code>src/components/Chat/Chat.tsx</code>.</li>
+<li><strong>Markdown entries</strong> (<code>result.kind</code> 2): render <code>result.markdown</code> with Chat's Markdown
+  component; raw HTML is not rendered.</li>
 <li><strong>Failed entries</strong> (<code>status</code> 1) are skipped by <code>readAnswer</code> today (<code>hasMissingPart</code>).
-  <em>Suggested:</em> show their <code>result.message</code> as a short note under the answer.</li>
+  Show their <code>result.message</code> as a short note under the answer. When no entry
+  succeeded (<code>status</code> 1), show that message, never an empty bubble.</li>
+<li><strong><code>steps</code></strong> can be ignored for now (it does not reach the UI until the Gateway's model
+  has it).</li>
 <li><strong>Errors:</strong> the common error format, as Chat already handles it (#411).</li>
 </ul>
 <p>Dataset search (intent <code>dataset_search</code>) is unchanged.</p>
@@ -1594,7 +1599,8 @@ curl<span class="w"> </span>-s<span class="w"> </span><span class="nv">$BASE</sp
    <code>cross-dataset-discovery-api</code>, so that the service can search CDD with it?</li>
 <li><strong>In-dataset discovery</strong>: does <code>in-data-explore</code> stay for the cases it already handles,
    or does the chat orchestrator replace it for all questions? For now the service
-   calls IDD's weather agent itself when ERA5-Land is the only dataset.</li>
+   sends ERA5-Land-only questions to IDD's weather agent itself, as an Analytical
+   Pattern through DMM (<code>POST /api/v1/in-dataset-discovery/explore</code>).</li>
 </ol>
 
 

@@ -966,9 +966,10 @@ the Gateway's <code>InDataExplore</code> model, the one the chat reads today.</p
 <p class="admonition-title">Status: v1.1.0</p>
 <p>An LLM agent on SCAYLE answers from the selected datasets, as described in
 <a href="architecture/">Architecture</a>, as one Markdown entry. Questions on ERA5-Land
-alone go to in-dataset discovery's weather agent and come back as a table with its
-SQL. Table entries for the agent's own queries and suggested datasets are planned
-for the next releases (dg-app-ui#421).</p>
+alone go to in-dataset discovery's weather agent, as an Analytical Pattern through
+DMM, and come back as a table with its SQL. Every answer lists its <code>steps</code>. Table
+entries for the agent's own queries and suggested datasets are planned for the next
+releases (dg-app-ui#421).</p>
 </div>
 <h2 id="where-it-sits">Where It Sits<a class="headerlink" href="#where-it-sits" title="Permanent link">&para;</a></h2>
 <pre class="mermaid"><code>flowchart LR
@@ -976,9 +977,10 @@ for the next releases (dg-app-ui#421).</p>
     GW --&gt; ID[Intent disambiguation]
     GW --&gt; CDD[Cross-dataset discovery]
     GW --&gt;|question, dataset ids| CO[Chat orchestrator]
-    CO --&gt;|profiles, caller's token| DMM[DMM]
+    CO --&gt;|profiles; ERA5-Land APs, caller's token| DMM[DMM]
     CO --&gt;|passage searches, caller's token| CDD
     DMM --&gt; MoMa[(MoMa)]
+    DMM --&gt;|explore4ap| IDD[In-dataset discovery]
     CO --&gt;|LLM calls| SC[SCAYLE LLM API]</code></pre>
 <ol>
 <li>Intent disambiguation classifies the input. Only a <code>question</code> reaches this service;
@@ -989,7 +991,8 @@ for the next releases (dg-app-ui#421).</p>
 <li>The service keeps the datasets the user may search (their context grants, read from
    the Gateway), reads each one's profile from DMM with the user's token, searches
    cross-dataset discovery for the passages each text step needs, queries the tables
-   each table step needs, then writes the answer.</li>
+   each table step needs, then writes the answer. When ERA5-Land is the only dataset,
+   it sends DMM an Analytical Pattern for in-dataset discovery instead.</li>
 </ol>
 <h2 id="key-features">Key Features<a class="headerlink" href="#key-features" title="Permanent link">&para;</a></h2>
 <ul>

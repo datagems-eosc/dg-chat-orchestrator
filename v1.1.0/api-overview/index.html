@@ -526,6 +526,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#timing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Timing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#steps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -949,6 +971,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#timing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Timing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#steps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1203,8 +1247,64 @@ it reads that endpoint (dg-app-ui <code>lib/answerParts/readAnswer.ts</code>).</
 </table>
 <p>A selected dataset that could not be used (no search grant, profile not readable) is a
 failed entry (<code>status</code> <code>1</code>, <code>result.kind</code> <code>0</code>) with a <code>message</code> the user may see and its
-<code>error</code>. A question in-dataset discovery cannot answer is a failed entry too, with its
-<code>message</code>. The other entries still answer: the response is 200.</p>
+<code>error</code>. The other entries still answer: the response is 200, and <code>status</code> is <code>0</code> while
+one entry succeeded:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"question"</span><span class="p">:</span><span class="w"> </span><span class="s2">"How many cities are in the meteorological data?"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"statusName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Success"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">    </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"process"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"kindName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"None"</span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"result"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"kindName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"None"</span><span class="p">,</span>
+<span class="w">                 </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"One of the selected datasets could not be used: you are not allowed to search its content."</span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"statusName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Error"</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"error"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dg-chat-orchestrator"</span><span class="p">,</span><span class="w"> </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"DATASET_NOT_ALLOWED"</span><span class="p">,</span><span class="w"> </span><span class="nt">"visibility"</span><span class="p">:</span><span class="w"> </span><span class="s2">"user"</span><span class="p">,</span>
+<span class="w">                </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"One of the selected datasets could not be used: you are not allowed to search its content."</span><span class="p">,</span>
+<span class="w">                </span><span class="nt">"context"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"datasetId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"b4a9ecc7-03d3-4f3e-b6a9-56a9566f0263"</span><span class="p">,</span>
+<span class="w">                            </span><span class="nt">"grants"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"dg_ds-power-search"</span><span class="p">,</span><span class="w"> </span><span class="s2">"dg_ds-search"</span><span class="p">]},</span>
+<span class="w">                </span><span class="nt">"correlationId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"edc5df5a-e1e0-4663-8a50-e3a1e496865a"</span><span class="p">,</span><span class="w"> </span><span class="nt">"causes"</span><span class="p">:</span><span class="w"> </span><span class="p">[]}</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="p">{</span>
+<span class="w">      </span><span class="nt">"process"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"kindName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"None"</span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"result"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"kindName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Markdown"</span><span class="p">,</span>
+<span class="w">                 </span><span class="nt">"markdown"</span><span class="p">:</span><span class="w"> </span><span class="s2">"**54 cities** are represented in the meteorological data. ..."</span><span class="p">},</span>
+<span class="w">      </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">      </span><span class="nt">"statusName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Success"</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">  </span><span class="p">]</span>
+<span class="p">}</span>
+</code></pre></div>
+<p><strong>No answer.</strong> When the data does not cover the question, the agent says so in a
+Markdown entry, like any answer. On ERA5-Land alone, a question in-dataset discovery
+cannot answer (<code>QUESTION_UNANSWERABLE</code>), or a query without rows, is a failed entry with
+<code>result.kind</code> <code>0</code> and its <code>message</code>, e.g. "The question cannot be answered from this
+dataset."; with no other entry, <code>status</code> is <code>1</code>. A caller shows that message, never an
+empty answer.</p>
+<h3 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h3>
+<p>A request that cannot be answered at all is a 4XX or 5XX in the common error format,
+without <code>entries</code>. For example, without a token (401):</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dg-chat-orchestrator"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"UNAUTHORIZED"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"visibility"</span><span class="p">:</span><span class="w"> </span><span class="s2">"user"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"You need to sign in to ask questions."</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"context"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Missing bearer token"</span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"correlationId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"3100ae0d-50ea-44b3-92ff-a83480d07ded"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"causes"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>The codes and when each one is returned: <a href="../error-codes/">Status &amp; Error Codes</a>.</p>
+<h3 id="timing">Timing<a class="headerlink" href="#timing" title="Permanent link">&para;</a></h3>
+<p>On dev, an agent answer takes 5 to 50 s (text searches are the slow part), and an
+ERA5-Land answer 25 to 45 s. The agent stops at <code>AGENT_TIME_BUDGET</code> (180 s) and an
+ERA5-Land question at <code>ERA5LAND_TIMEOUT</code> (180 s), with <code>504 ANSWER_TIMEOUT</code>. One plain
+request is enough; a caller's timeout should be above 180 s.</p>
+<p><strong>Known issue (in-dataset discovery v1.9.0):</strong> for a question that is not about the
+weather, on ERA5-Land alone, in-dataset discovery's <code>explore4ap</code> does not answer within
+300 s (its <code>GET /explore</code> refuses the same question with <code>QUESTION_UNANSWERABLE</code> in about
+90 s). Such a question ends in <code>504 ANSWER_TIMEOUT</code> until in-dataset discovery fixes it.</p>
 <p>Fields that have no value are left out, as the Gateway does. Callers should ignore
 fields and kinds they do not know.</p>
 <h3 id="steps">Steps<a class="headerlink" href="#steps" title="Permanent link">&para;</a></h3>
