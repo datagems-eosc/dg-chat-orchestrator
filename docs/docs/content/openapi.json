@@ -12,7 +12,7 @@
           "Answer"
         ],
         "summary": "Answer a question from the selected datasets",
-        "description": "Answer the user's question from the datasets selected for it.\n\nThe response is the Gateway's `InDataExplore` model, the one\n`POST /api/search/in-data-explore` returns from in-dataset discovery, so the\nGateway can return it as it comes. `entries` holds the answer:\n\n- **ERA5-Land alone** (its profile names the ERA5-Land database): the question goes\n  to in-dataset discovery's weather agent. One entry: the SQL it ran in\n  `process.sql.query`, its rows as a `table` result (`kind` 1), and the\n  coordinates it used in `data.InputParams`. A question it cannot answer is a\n  failed entry (`status` 1) with a `message`.\n- **Any other selection**: an LLM answers step by step with two tools, `text_qa`\n  (searches cross-dataset discovery in one dataset and answers from the passages\n  found) and `tabular_qa` (read-only SQL over the tables of one dataset). One\n  entry with a `markdown` result (`kind` 2): the answer, in Markdown without raw\n  HTML.\n\nA dataset is used only when the caller holds `dg_ds-search` or\n`dg_ds-power-search` on it (callers with `dg_admin` or `dg_system` are not\nchecked). Its profile is then read from DMM with the caller's token. A dataset\nthat cannot be used or read is a failed entry with a `message` and its `error` in\nthe common error format, and the answer uses the others. That is not a failure:\nthe response is still 200, with `status` 0 while one entry succeeded.\n\nErrors use the DataGEMS common error format; the codes are listed in the docs.",
+        "description": "Answer the user's question from the datasets selected for it.\n\nThe response is the Gateway's `InDataExplore` model, the one\n`POST /api/search/in-data-explore` returns from in-dataset discovery, so the\nGateway can return it as it comes. `entries` holds the answer:\n\n- **ERA5-Land alone** (its profile names the ERA5-Land database): the question goes\n  to in-dataset discovery's weather agent. One entry: the SQL it ran in\n  `process.sql.query`, its rows as a `table` result (`kind` 1), and the\n  coordinates it used in `data.InputParams`. A question it cannot answer is a\n  failed entry (`status` 1) with a `message`.\n- **Any other selection**: an LLM answers step by step with two tools, `text_qa`\n  (searches cross-dataset discovery in one dataset and answers from the passages\n  found) and `tabular_qa` (read-only SQL over the tables of one dataset). One\n  entry with a `markdown` result (`kind` 2): the answer, in Markdown without raw\n  HTML.\n\n`steps` says how the answer was found, one step per action: the plan, each tool\ncall with its input and output (or error), and the answer. An ERA5-Land answer has\none step, the call to in-dataset discovery. Error responses have no steps.\n\nA dataset is used only when the caller holds `dg_ds-search` or\n`dg_ds-power-search` on it (callers with `dg_admin` or `dg_system` are not\nchecked). Its profile is then read from DMM with the caller's token. A dataset\nthat cannot be used or read is a failed entry with a `message` and its `error` in\nthe common error format, and the answer uses the others. That is not a failure:\nthe response is still 200, with `status` 0 while one entry succeeded.\n\nErrors use the DataGEMS common error format; the codes are listed in the docs.",
         "operationId": "answer_question_api_v1_answer_post",
         "requestBody": {
           "content": {
@@ -238,6 +238,49 @@
           }
         ]
       },
+      "AnswerStep": {
+        "properties": {
+          "step": {
+            "type": "integer",
+            "title": "Step",
+            "description": "The step's number, from 1."
+          },
+          "type": {
+            "type": "string",
+            "const": "answer",
+            "title": "Type",
+            "default": "answer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StepStatus"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "What was done, in one line."
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "How it went, in one line."
+          }
+        },
+        "type": "object",
+        "required": [
+          "step",
+          "status",
+          "title"
+        ],
+        "title": "AnswerStep",
+        "description": "The final answer; `summary` says why the agent stopped. The text is in `entries`."
+      },
       "Cell": {
         "properties": {
           "column": {
@@ -436,6 +479,32 @@
             },
             "type": "array",
             "title": "Entries"
+          },
+          "steps": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/PlanStep"
+                },
+                {
+                  "$ref": "#/components/schemas/ToolStep"
+                },
+                {
+                  "$ref": "#/components/schemas/AnswerStep"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "answer": "#/components/schemas/AnswerStep",
+                  "plan": "#/components/schemas/PlanStep",
+                  "tool": "#/components/schemas/ToolStep"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Steps",
+            "description": "How the answer was found, in order: the plan, each tool call with its input and output, and the answer. ERA5-Land answers have one step, the call to in-dataset discovery. Not in the Gateway's model."
           }
         },
         "type": "object",
@@ -507,9 +576,128 @@
             ],
             "question": "Which station recorded the highest temperature in 2017?",
             "status": 0,
-            "statusName": "Success"
+            "statusName": "Success",
+            "steps": [
+              {
+                "plan": "1. tabular_qa on daily.csv: ...",
+                "status": "ok",
+                "step": 1,
+                "title": "Planned the answer",
+                "type": "plan"
+              },
+              {
+                "input": {
+                  "dataset": "Weather stations",
+                  "question": "Which station had the highest t_max in 2017?"
+                },
+                "output": {
+                  "columns": [
+                    "station",
+                    "t_max"
+                  ],
+                  "resultName": "r1",
+                  "rowCount": 1,
+                  "rows": [
+                    [
+                      "ST3",
+                      36.5
+                    ]
+                  ],
+                  "sql": "SELECT station, t_max FROM ..."
+                },
+                "status": "ok",
+                "step": 2,
+                "summary": "1 row",
+                "title": "Queried tables in \"Weather stations\"",
+                "tool": "tabular_qa",
+                "type": "tool"
+              },
+              {
+                "status": "ok",
+                "step": 3,
+                "summary": "Finished normally",
+                "title": "Wrote the answer",
+                "type": "answer"
+              }
+            ]
           }
         ]
+      },
+      "Passage": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "Its number in `answer`, e.g. 1 for `[1]`."
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The passage, as the LLM read it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "text"
+        ],
+        "title": "Passage",
+        "description": "A passage an answer cites."
+      },
+      "PlanStep": {
+        "properties": {
+          "step": {
+            "type": "integer",
+            "title": "Step",
+            "description": "The step's number, from 1."
+          },
+          "type": {
+            "type": "string",
+            "const": "plan",
+            "title": "Type",
+            "default": "plan"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StepStatus"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "What was done, in one line."
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "How it went, in one line."
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan",
+            "description": "The plan, in Markdown."
+          }
+        },
+        "type": "object",
+        "required": [
+          "step",
+          "status",
+          "title"
+        ],
+        "title": "PlanStep",
+        "description": "The plan the LLM wrote before using any tool."
       },
       "Process": {
         "properties": {
@@ -676,6 +864,14 @@
         ],
         "title": "Status"
       },
+      "StepStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "failed"
+        ],
+        "title": "StepStatus"
+      },
       "Table": {
         "properties": {
           "columns": {
@@ -699,6 +895,179 @@
           "rows"
         ],
         "title": "Table"
+      },
+      "TableOutput": {
+        "properties": {
+          "resultName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resultname",
+            "description": "The name later steps use for this result in `inputs`."
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql",
+            "description": "The SQL that was run."
+          },
+          "rowCount": {
+            "type": "integer",
+            "title": "Rowcount",
+            "description": "All rows of the result."
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {},
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows",
+            "description": "The first 20 rows. Left out for in-dataset discovery, whose rows are all in `entries`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "rowCount",
+          "columns"
+        ],
+        "title": "TableOutput",
+        "description": "The result of a query."
+      },
+      "TextOutput": {
+        "properties": {
+          "found": {
+            "type": "boolean",
+            "title": "Found",
+            "description": "Whether the passages contain the answer."
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Passage"
+            },
+            "type": "array",
+            "title": "Sources",
+            "description": "The passages the answer cites."
+          }
+        },
+        "type": "object",
+        "required": [
+          "found",
+          "answer"
+        ],
+        "title": "TextOutput",
+        "description": "An answer from the passages a search found."
+      },
+      "ToolStep": {
+        "properties": {
+          "step": {
+            "type": "integer",
+            "title": "Step",
+            "description": "The step's number, from 1."
+          },
+          "type": {
+            "type": "string",
+            "const": "tool",
+            "title": "Type",
+            "default": "tool"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StepStatus"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "What was done, in one line."
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "How it went, in one line."
+          },
+          "tool": {
+            "type": "string",
+            "title": "Tool",
+            "description": "`tabular_qa`, `text_qa` or `in_dataset_discovery`."
+          },
+          "input": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Input",
+            "description": "The tool's input, with the dataset's name instead of its id."
+          },
+          "output": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TableOutput"
+              },
+              {
+                "$ref": "#/components/schemas/TextOutput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Failed steps only."
+          }
+        },
+        "type": "object",
+        "required": [
+          "step",
+          "status",
+          "title",
+          "tool",
+          "input"
+        ],
+        "title": "ToolStep",
+        "description": "A tool call: its input, and its output or error."
       }
     },
     "securitySchemes": {

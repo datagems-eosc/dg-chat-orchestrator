@@ -12,6 +12,7 @@ from chat_orchestrator.errors import ServiceError
 from chat_orchestrator.llm import ScayleError
 from chat_orchestrator.qa import TableStore, TabularQA
 from chat_orchestrator.schemas import AnswerRequest, AnswerResponse
+from chat_orchestrator.steps import TableOutput
 
 from .conftest import (
     WEATHER,
@@ -47,7 +48,10 @@ class RecordingTool:
             ok=True,
             content="Saved as r1: 1 row. | ST3 | 36.5 |",
             sources=((UUID(WEATHER), "file-daily"),),
-            detail="sql → r1 (1 rows): SELECT …",
+            output=TableOutput(
+                result_name="r1", sql="SELECT 1", row_count=1, columns=["t"], rows=[[36.5]]
+            ),
+            summary="1 row",
         )
 
 
@@ -85,13 +89,15 @@ async def test_plan_then_tools_then_the_answer():
 
     assert answer_of(run.response) == ANSWER
     assert run.response.execution.status == "complete"
-    assert [(s.action, s.status) for s in run.steps] == [
-        ("load_profile", "ok"),
-        ("plan", "ok"),
-        ("tabular_qa", "ok"),
-        ("final_answer", "ok"),
-    ]
-    assert run.steps[1].detail == "1. tabular_qa on daily.csv"
+    plan, tool_step, answer = run.steps
+    assert (plan.step, plan.type, plan.status) == (1, "plan", "ok")
+    assert plan.plan == "1. tabular_qa on daily.csv"
+    assert (tool_step.step, tool_step.type, tool_step.status) == (2, "tool", "ok")
+    assert tool_step.title == 'Queried tables in "Weather stations"'
+    assert (tool_step.tool, tool_step.summary) == ("tabular_qa", "1 row")
+    assert tool_step.input == {"question": "hottest station", "dataset": "Weather stations"}
+    assert tool_step.output.rows == [[36.5]]
+    assert (answer.step, answer.type, answer.summary) == (3, "answer", "Finished normally")
     assert tool.calls == [TOOL_ARGUMENTS]
 
 
@@ -128,7 +134,7 @@ async def test_the_answer_is_forced_at_the_round_limit():
     run = await make_agent(llm, max_steps=2).run(request(), token=None)
 
     assert answer_of(run.response) == "Partial answer."
-    assert run.steps[-1].detail == "Written after the step or time limit."
+    assert run.steps[-1].summary == "Stopped at the step limit"
     final_call = llm.calls[-1]
     assert "tools" not in final_call
     assert final_call["messages"][-1] == {"role": "user", "content": FINAL_ANSWER_PROMPT}
@@ -159,7 +165,7 @@ async def test_the_tables_loaded_for_a_request_are_deleted_at_the_end(tmp_path, 
             await make_agent(llm, tool).run(request(), token=None)
     else:
         run = await make_agent(llm, tool).run(request(), token=None)
-        assert ("tabular_qa", "ok") in [(s.action, s.status) for s in run.steps]
+        assert (run.steps[1].tool, run.steps[1].status) == ("tabular_qa", "ok")
 
     assert list(work_dir.iterdir()) == []  # a folder was made for the request, then deleted
     assert sorted((p, p.stat().st_mtime_ns) for p in data_root.rglob("*")) == data_before
@@ -180,8 +186,8 @@ async def test_bad_tool_calls_become_failed_steps(call, message):
 
     run = await make_agent(llm).run(request(), token=None)
 
-    failed = run.steps[2]
-    assert failed.status == "failed" and failed.detail == message
+    failed = run.steps[1]
+    assert failed.status == "failed" and failed.error == failed.summary == message
     assert llm.calls[-1]["messages"][-1]["content"] == message
     assert answer_of(run.response) == ANSWER
 
@@ -195,7 +201,8 @@ async def test_a_tool_that_raises_does_not_end_the_request():
 
     run = await make_agent(llm, BrokenTool()).run(request(), token=None)
 
-    assert run.steps[2].detail == "The tool failed: RuntimeError."
+    assert run.steps[1].error == "The tool failed."
+    assert run.steps[1].output is None
     assert answer_of(run.response) == ANSWER
 
 
@@ -235,7 +242,8 @@ async def test_an_unusable_model_is_an_error(error, status, code, cause):
     assert [c["source"] for c in body["causes"]] == ["scayle-llm"]
     assert body["causes"][0]["message"] == cause
     assert "secret" not in str(body)
-    assert (steps[-1].action, steps[-1].status) == ("llm", "failed")
+    assert (steps[-1].type, steps[-1].status) == ("plan", "failed")
+    assert steps[-1].summary == "The language model could not be used"
 
 
 async def test_running_past_the_time_budget_is_an_answer_timeout():
@@ -271,5 +279,54 @@ async def test_without_any_readable_dataset_the_request_fails_without_an_llm_cal
         "user",
     )
     assert body["context"] == {"datasetIds": [WEATHER]}
-    assert steps[0].detail == "Dataset not found."
+    assert steps == []
     assert llm.calls == []
+
+
+# The steps
+
+
+async def test_two_calls_in_one_reply_are_two_steps():
+    call = tool_call("tabular_qa", TOOL_ARGUMENTS)
+    call["tool_calls"] += tool_call("tabular_qa", TOOL_ARGUMENTS, "call_2")["tool_calls"]
+    llm = ScriptedLLM(["plan", call, ANSWER])
+
+    run = await make_agent(llm).run(request(), token=None)
+
+    assert [(s.step, s.type) for s in run.steps] == [
+        (1, "plan"),
+        (2, "tool"),
+        (3, "tool"),
+        (4, "answer"),
+    ]
+
+
+async def test_an_answer_at_the_time_limit_says_so():
+    # The budget is below the time kept for the final answer: no tool round is made
+    llm = ScriptedLLM(["plan", "From what I have."])
+
+    run = await make_agent(llm, time_budget=5.0).run(request(), token=None)
+
+    assert run.steps[-1].summary == "Stopped at the time limit"
+
+
+@pytest.mark.parametrize(
+    ("reply", "status", "summary"),
+    [
+        ("Here it is.", "ok", "Asked again after an empty reply"),
+        ("", "failed", "The model wrote no answer"),
+    ],
+)
+async def test_an_empty_reply(reply, status, summary):
+    llm = ScriptedLLM(["plan", "", reply])
+
+    run = await make_agent(llm).run(request(), token=None)
+
+    assert (run.steps[-1].status, run.steps[-1].summary) == (status, summary)
+
+
+async def test_no_plan_is_a_failed_step():
+    run = await make_agent(ScriptedLLM(["", ANSWER])).run(request(), token=None)
+
+    plan = run.steps[0]
+    assert (plan.status, plan.plan, plan.summary) == ("failed", None, "The model wrote no plan")

@@ -45,11 +45,15 @@ def test_returns_the_agents_markdown_answer(client, fake_llm):
     assert "Athens weather" in fake_llm.calls[0]["messages"][0]["content"]  # profile summary
 
 
-def test_the_conversation_id_is_optional_and_steps_are_not_returned(client):
+def test_the_conversation_id_is_optional_and_steps_are_returned(client):
     body = ask(client).json()
 
     # The Gateway's InDataExplore: the Gateway keeps the conversation
-    assert set(body) == {"question", "status", "statusName", "entries"}
+    assert set(body) == {"question", "status", "statusName", "entries", "steps"}
+    assert [(s["step"], s["type"], s["status"]) for s in body["steps"]] == [
+        (1, "plan", "ok"),
+        (2, "answer", "ok"),
+    ]
     [entry] = body["entries"]
     assert set(entry) == {"process", "result", "status", "statusName"}
 

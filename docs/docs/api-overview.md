@@ -92,6 +92,7 @@ An answer from in-dataset discovery (ERA5-Land alone), as the Gateway builds it:
 | `entries[].process` | `kind` `1` (`Sql`) with `sql.query`, the SQL that was run (and `sql.reasoning`, `sql.pattern` when in-dataset discovery sent them), or `0` (`None`) |
 | `entries[].result` | `kind` `1` (`Table`) with `table.columns` and `table.rows[].cells`, every row; `2` (`Markdown`) with `markdown`, the answer in Markdown without raw HTML; `0` (`None`) with only a `message` |
 | `entries[].error` | Failed entries only, not in the Gateway's model: why, in the common error format |
+| `steps` | How the answer was found, not in the Gateway's model (below) |
 
 A selected dataset that could not be used (no search grant, profile not readable) is a
 failed entry (`status` `1`, `result.kind` `0`) with a `message` the user may see and its
@@ -100,3 +101,36 @@ failed entry (`status` `1`, `result.kind` `0`) with a `message` the user may see
 
 Fields that have no value are left out, as the Gateway does. Callers should ignore
 fields and kinds they do not know.
+
+### Steps
+
+`steps` lists what was done to answer, one step per action, in order:
+
+```json
+"steps": [
+  {"step": 1, "type": "plan", "status": "ok", "title": "Planned the answer",
+   "plan": "1. tabular_qa on stations.csv and daily.csv: ..."},
+  {"step": 2, "type": "tool", "status": "ok",
+   "title": "Queried tables in \"Weather stations\"", "summary": "1 row",
+   "tool": "tabular_qa",
+   "input": {"question": "Which station had the highest t_max in 2017?",
+             "dataset": "Weather stations"},
+   "output": {"resultName": "r1", "sql": "SELECT ...", "rowCount": 1,
+              "columns": ["station", "t_max"], "rows": [["ST3", 36.5]]}},
+  {"step": 3, "type": "answer", "status": "ok", "title": "Wrote the answer",
+   "summary": "Finished normally"}
+]
+```
+
+| Field | Notes |
+|---|---|
+| `step`, `type`, `status` | The number from 1; `plan`, `tool` or `answer`; `ok` or `failed` |
+| `title`, `summary` | One line each, to show as they are: what was done and how it went. The `answer` step's `summary` says why the agent stopped (e.g. `Stopped at the step limit`) |
+| `plan` | `plan` steps: the plan in Markdown, up to 4000 characters |
+| `tool`, `input` | `tool` steps: the tool and its input, with the dataset's name instead of its id. The tables `tabular_qa` used are in its `output.sql` |
+| `output` | `tabular_qa`: `resultName` (later steps name it in `inputs`), `sql`, `rowCount` (all rows), `columns` and the first 20 `rows`. `text_qa`: `found`, `answer` and `sources`, the passages the answer cites: each `number` (`[1]` in `answer`) and its `text` |
+| `error` | Failed `tool` steps, instead of `output`: a short text without technical details, which are in the logs |
+
+An ERA5-Land answer has one `tool` step, `in_dataset_discovery`, with the question, the
+SQL, `rowCount` and `columns`; its rows are in `entries`. Datasets that could not be used
+are failed entries, not steps. Error responses (4XX, 5XX) have no steps.

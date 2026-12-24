@@ -97,6 +97,9 @@ Gateway's `InDataExplorationBuilder` builds it. A dataset that cannot be used is
 entry (`status` 1) with a `message`; it is not a failure. Fields and examples:
 [API Overview](api-overview.md). Clients must ignore fields and kinds they do not know.
 
+`steps` says how the answer was found (the plan, each tool call, the answer). The
+Gateway's model does not have it yet: until it is added, the steps do not reach the UI.
+
 ### Errors
 
 Every 4XX and 5XX response uses the common error format (dg-feature-tracking#9), with
@@ -238,7 +241,7 @@ A dataset id the token's user may not search comes back as a failed entry with
 | ATHENA RC | Deploy `v0.1.0` on dev (Vault path `athenarc/dg-chat-orchestrator` with the SCAYLE credentials); later prod |
 | AAI administrators | `dg-chat-orchestrator` client in the `datagems` scope, `dev` and `app` realms |
 | Gateway (CITE) | Steps 1 to 10 above |
-| Gateway (CITE) | The Markdown result subtype (kind 2) in `InDataExplore` |
+| Gateway (CITE) | The Markdown result subtype (kind 2) and the `steps` field in `InDataExplore` |
 | UI | Call the new endpoint for every question, with the `in-data-explore` payload (dg-app-ui#421) |
 | ATHENA RC | Deploy the new image to dev once DMM and CDD access are checked (S3 mount, `/tmp` volume, memory) |
 

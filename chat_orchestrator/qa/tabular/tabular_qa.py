@@ -67,7 +67,11 @@ class TabularQA:
         try:
             workspace = await tables.open(dataset_id, profile, table_refs)
         except TableError as exc:
-            return TabularAnswer(ok=False, content=f"Cannot use those tables: {exc}")
+            return TabularAnswer(
+                ok=False,
+                content=f"Cannot use those tables: {exc}",
+                error="The tables could not be opened.",
+            )
         table_ids = [table.table_id for table in workspace.tables]
         names = ", ".join(table.name for table in workspace.tables)
 
@@ -80,6 +84,7 @@ class TabularQA:
                 content=(
                     f"Could not answer over {names}: {outcome.error} (query: {outcome.sql[:300]!r})"
                 ),
+                error="No working query could be written for this question.",
             )
         try:
             saved = results.add(
@@ -87,7 +92,10 @@ class TabularQA:
             )
         except ResultError as exc:
             return TabularAnswer(
-                ok=False, table_ids=table_ids, content=f"Cannot keep the result: {exc}"
+                ok=False,
+                table_ids=table_ids,
+                content=f"Cannot keep the result: {exc}",
+                error="The result could not be saved.",
             )
         return TabularAnswer(
             ok=True,

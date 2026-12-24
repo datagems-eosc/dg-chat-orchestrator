@@ -51,7 +51,11 @@ async def test_searches_for_the_question_and_answers_from_the_search():
     prompt = llm.calls[0]["messages"][1]["content"]
     assert "LARISSA" in prompt
     assert result.ok
-    assert "found" in result.detail and QUESTION in result.detail
+    assert result.summary == "Answer found"
+    assert result.output.found and result.output.answer in result.content
+    assert [(p.number, p.text) for p in result.output.sources] == [
+        (1, "LARISSA, a town of Greece, the chief place of Thessaly.")
+    ]
     assert result.sources == ((BRITANNICA, "f"),)
 
 
@@ -77,7 +81,7 @@ async def test_a_failed_search_is_reported_without_an_llm_call():
 
     assert not result.ok
     assert "not allowed" in result.content
-    assert result.dataset_id == BRITANNICA
+    assert result.error == result.content
     assert llm.calls == []
 
 
@@ -172,7 +176,7 @@ async def test_search_each_searches_once_per_value_and_answers_once():
     assert "found when searching for: Larissa, Volos" in prompt
     assert prompt.rstrip().endswith(f"Question: {OVERALL}")
     assert result.ok
-    assert "for 2 values of r1" in result.detail and "3 passages" in result.detail
+    assert result.summary == "Answer found"
 
 
 async def test_search_each_is_refused_for_too_many_values():
@@ -218,7 +222,7 @@ async def test_search_each_goes_on_when_some_searches_fail():
     )
 
     assert result.ok
-    assert "1 failed" in result.detail
+    assert result.summary == "Answer found, 1 of 2 searches failed"
     assert "The searches for Volos failed." in llm.calls[0]["messages"][1]["content"]
 
 
@@ -245,7 +249,7 @@ async def test_a_dataset_with_only_tables_is_refused_without_searching():
     result = await tool.run({"question": QUESTION, "dataset_id": str(OTHER)}, ctx)
 
     assert not result.ok
-    assert result.about == OTHER
+    assert result.error == "This dataset has only tables, so its text cannot be searched."
     assert "text_qa is not valid for Weather: it has only tables" in result.content
     assert "use tabular_qa" in result.content.lower() and "t1 (cities.csv)" in result.content
     assert cdd.searches == [] and llm.calls == []

@@ -12,7 +12,9 @@ result as it comes:
 - an answer from the agent is one entry with a ``markdown`` result (``kind`` 2, which
   the UI reads; the Gateway model needs that result type added);
 - a selected dataset that could not be used is a failed entry (``status`` 1) with a
-  ``message`` and the error in the common format (``error``).
+  ``message`` and the error in the common format (``error``);
+- ``steps`` says how the answer was found (``steps.py``); the Gateway model needs that
+  field added.
 
 JSON names and enum numbers are the Gateway's. Fields without a value are left out, as
 the Gateway does.
@@ -24,6 +26,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from chat_orchestrator.schemas import ErrorInfo, Execution
+from chat_orchestrator.steps import Step, TableOutput, idd_step
 
 _CONFIG = ConfigDict(serialize_by_alias=True, validate_by_name=True)
 
@@ -186,6 +189,41 @@ class InDataExplore(BaseModel):
                             "statusName": "Success",
                         }
                     ],
+                    "steps": [
+                        {
+                            "step": 1,
+                            "type": "plan",
+                            "status": "ok",
+                            "title": "Planned the answer",
+                            "plan": "1. tabular_qa on daily.csv: ...",
+                        },
+                        {
+                            "step": 2,
+                            "type": "tool",
+                            "status": "ok",
+                            "title": 'Queried tables in "Weather stations"',
+                            "summary": "1 row",
+                            "tool": "tabular_qa",
+                            "input": {
+                                "question": "Which station had the highest t_max in 2017?",
+                                "dataset": "Weather stations",
+                            },
+                            "output": {
+                                "resultName": "r1",
+                                "sql": "SELECT station, t_max FROM ...",
+                                "rowCount": 1,
+                                "columns": ["station", "t_max"],
+                                "rows": [["ST3", 36.5]],
+                            },
+                        },
+                        {
+                            "step": 3,
+                            "type": "answer",
+                            "status": "ok",
+                            "title": "Wrote the answer",
+                            "summary": "Finished normally",
+                        },
+                    ],
                 },
             ]
         },
@@ -200,6 +238,12 @@ class InDataExplore(BaseModel):
     status: Status = Field(description="0 when at least one entry succeeded, else 1.")
     status_name: str = Field(alias="statusName")
     entries: list[Entry]
+    steps: list[Step] = Field(
+        default_factory=list,
+        description="How the answer was found, in order: the plan, each tool call with its "
+        "input and output, and the answer. ERA5-Land answers have one step, the call to "
+        "in-dataset discovery. Not in the Gateway's model.",
+    )
 
 
 def _process(kind: ProcessKind, sql: SqlGeneration | None = None) -> Process:
@@ -214,11 +258,21 @@ def _entry(status: Status, process: Process, result: Result, **fields: Any) -> E
     return Entry(status=status, status_name=_name(status), process=process, result=result, **fields)
 
 
-def _explore(question: str, entries: list[Entry], data: dict[str, Any] | None = None):
+def _explore(
+    question: str,
+    entries: list[Entry],
+    data: dict[str, Any] | None = None,
+    steps: list[Step] | None = None,
+) -> InDataExplore:
     ok = any(entry.status == Status.SUCCESS for entry in entries)
     status = Status.SUCCESS if ok else Status.ERROR
     return InDataExplore(
-        question=question, data=data, status=status, status_name=_name(status), entries=entries
+        question=question,
+        data=data,
+        status=status,
+        status_name=_name(status),
+        entries=entries,
+        steps=steps or [],
     )
 
 
@@ -226,8 +280,9 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def from_idd(result: dict[str, Any], question: str) -> InDataExplore:
-    """In-dataset discovery's ``/explore`` answer, built as the Gateway builds it."""
+def from_idd(result: dict[str, Any], question: str, dataset: str) -> InDataExplore:
+    """In-dataset discovery's ``/explore`` answer, built as the Gateway builds it, with
+    its one step; ``dataset`` is the dataset's name."""
     sql_results = result.get("sql_results") if isinstance(result.get("sql_results"), dict) else {}
     message = _text(sql_results.get("message"))
     succeeded = str(sql_results.get("status") or "").lower() == "success"
@@ -243,10 +298,10 @@ def from_idd(result: dict[str, Any], question: str) -> InDataExplore:
 
     data = sql_results.get("data")
     rows_in = [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
+    names: list[str] = []
     if not succeeded or not rows_in:
         outcome = _result(ResultKind.NONE, message=message)
     else:
-        names: list[str] = []
         for row in rows_in:
             names.extend(str(key) for key in row if str(key) not in names)
         table = Table(
@@ -261,14 +316,20 @@ def from_idd(result: dict[str, Any], question: str) -> InDataExplore:
         )
         outcome = _result(ResultKind.TABLE, message=message, table=table)
 
+    if succeeded:
+        found = TableOutput(sql=sql.query, row_count=len(rows_in), columns=names)
+        step = idd_step(question, dataset, output=found)
+    else:
+        step = idd_step(question, dataset, error=message)
     return _explore(
         _text(result.get("question")) or question,
         [_entry(status, process, outcome)],
         data={"InputParams": result.get("input_params")},
+        steps=[step],
     )
 
 
-def from_execution(question: str, execution: Execution) -> InDataExplore:
+def from_execution(question: str, execution: Execution, steps: list[Step]) -> InDataExplore:
     """The agent's answer: a ``markdown`` entry, and a failed entry per dataset it could
     not read."""
     entries = [error_entry(error) for error in execution.errors]
@@ -280,7 +341,7 @@ def from_execution(question: str, execution: Execution) -> InDataExplore:
         )
         for output in execution.outputs
     ]
-    return _explore(question, entries)
+    return _explore(question, entries, steps=steps)
 
 
 def error_entry(error: ErrorInfo) -> Entry:
@@ -300,4 +361,4 @@ def with_errors(explore: InDataExplore, errors: list[ErrorInfo]) -> InDataExplor
     if not errors:
         return explore
     entries = [error_entry(error) for error in errors] + explore.entries
-    return _explore(explore.question, entries, explore.data)
+    return _explore(explore.question, entries, explore.data, explore.steps)

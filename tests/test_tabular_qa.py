@@ -168,7 +168,9 @@ async def test_the_tool_reports_the_query_and_the_result_name(store, results):
     )
 
     assert result.ok
-    assert result.detail == f"sql → r1 (2 rows): {HOT_STATIONS}"
+    assert result.summary == "2 rows"
+    assert (result.output.result_name, result.output.sql) == ("r1", HOT_STATIONS)
+    assert result.output.row_count == len(result.output.rows) == 2
     assert result.sources == ((UUID(WEATHER), DAILY_FILE),)
 
 
@@ -198,3 +200,15 @@ async def test_the_tool_refuses_bad_arguments(store, results, arguments, message
     result = await tool.run(arguments, context(results))
 
     assert not result.ok and message in result.content
+
+
+async def test_a_failed_query_shows_no_raw_error(store, results):
+    llm = ScriptedLLM([sql_reply("SELECT nope FROM daily"), sql_reply("SELECT nope FROM daily")])
+
+    result = await TabularQATool(TabularQA(llm, "m", store)).run(
+        {"question": "q", "dataset_id": WEATHER, "tables": [DAILY_FILE]}, context(results)
+    )
+
+    assert not result.ok
+    assert "Binder Error" in result.content  # the model needs it
+    assert result.error == "No working query could be written for this question."

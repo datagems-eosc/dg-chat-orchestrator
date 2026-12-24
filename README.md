@@ -15,7 +15,8 @@ classified the input as a `question`, not a dataset search.
 The response is the Gateway's `InDataExplore` model, the one `in-data-explore` returns
 today, so the Gateway can return it as it comes: a `markdown` entry from the agent, or,
 for a question on ERA5-Land alone, in-dataset discovery's rows as a `table` entry with
-its SQL. Datasets that could not be used are failed entries. Failures use the DataGEMS
+its SQL. `steps` says how the answer was found: the plan, each tool call with its input
+and output, and the answer. Datasets that could not be used are failed entries. Failures use the DataGEMS
 common error format (dg-feature-tracking#9).
 
 > **Status: v1.1.0.** An LLM agent on SCAYLE answers from the selected
@@ -166,6 +167,7 @@ chat_orchestrator/
   agent/agent.py     the answer agent: loads profiles, plans, calls tools, answers
   agent/prompts.py   what the agent tells the LLM
   agent/tools.py     the tools offered to the LLM: text_qa, tabular_qa
+  steps.py           the steps shown in the response: plan, tool calls, answer
   clients/dmm.py     DMM client: dataset profiles with the caller's token
   clients/cdd.py     cross-dataset discovery's search (POST /search/) with the caller's token
   clients/headers.py the token and correlation id forwarded to DMM and CDD

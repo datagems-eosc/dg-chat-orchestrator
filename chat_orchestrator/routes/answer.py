@@ -13,6 +13,7 @@ from chat_orchestrator.clients import (
     IddError,
     IddTimeout,
 )
+from chat_orchestrator.clients.dmm import dataset_name
 from chat_orchestrator.era5land import explore_succeeded, is_era5land
 from chat_orchestrator.errors import ErrorCode, ServiceError, Visibility, error_object
 from chat_orchestrator.grants import ANSWER_GRANTS, denied_datasets
@@ -109,7 +110,7 @@ async def _era5land_answer(
         idd_message=result.get("message"),
         latency_ms=round((time.perf_counter() - started) * 1000),
     )
-    return from_idd(result, body.question)
+    return from_idd(result, body.question, dataset_name(profile) or str(dataset_id))
 
 
 def _error(description: str) -> dict:
@@ -168,6 +169,10 @@ async def answer_question(
       entry with a `markdown` result (`kind` 2): the answer, in Markdown without raw
       HTML.
 
+    `steps` says how the answer was found, one step per action: the plan, each tool
+    call with its input and output (or error), and the answer. An ERA5-Land answer has
+    one step, the call to in-dataset discovery. Error responses have no steps.
+
     A dataset is used only when the caller holds `dg_ds-search` or
     `dg_ds-power-search` on it (callers with `dg_admin` or `dg_system` are not
     checked). Its profile is then read from DMM with the caller's token. A dataset
@@ -208,5 +213,5 @@ async def answer_question(
         explore = await _era5land_answer(request, body, allowed[0], caller)
     if explore is None:
         run = await agent.run(body.model_copy(update={"dataset_ids": allowed}), caller.token)
-        explore = from_execution(body.question, run.response.execution)
+        explore = from_execution(body.question, run.response.execution, run.steps)
     return with_errors(explore, [_not_allowed(d) for d in denied])

@@ -38,6 +38,11 @@ the commits since the previous tag and the issues of the milestone named like th
   - New error code `IDD_ERROR` (424). A 401 from IDD is a 401, an IDD timeout is
     `504 ANSWER_TIMEOUT`.
   - The health check reports `idd` when `IDD_BASE_URL` is set.
+- **`steps` in the response of `POST /api/v1/answer`**: how the answer was found. One step
+  per action: the plan, each tool call with its input and its output or error, and the
+  answer with why the agent stopped. An ERA5-Land answer has one step, the call to
+  in-dataset discovery. The Gateway's `InDataExplore` needs this
+  field added to pass it on.
 
 ### Dependencies
 

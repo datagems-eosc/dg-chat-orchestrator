@@ -78,24 +78,6 @@ class AnswerRequest(BaseModel):
         return list(dict.fromkeys(value))
 
 
-class StepStatus(StrEnum):
-    OK = "ok"
-    FAILED = "failed"
-
-
-class AgentStep(BaseModel):
-    """One thing the agent did: loading a profile, calling a tool, writing the answer.
-
-    Internal: steps are logged, not returned.
-    """
-
-    action: str = Field(description="e.g. load_profile, plan, text_qa, tabular_qa, final_answer")
-    status: StepStatus
-    dataset_id: UUID | None = None
-    detail: str | None = None
-    latency_ms: int
-
-
 # Response: the ``execution`` section (dg-feature-tracking#4, O3/O4)
 
 

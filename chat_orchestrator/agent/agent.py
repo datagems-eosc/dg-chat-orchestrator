@@ -24,21 +24,19 @@ from chat_orchestrator.llm import ChatModel, ScayleError, strip_thinking
 from chat_orchestrator.logging_setup import logger
 from chat_orchestrator.profiles import summarize_profile
 from chat_orchestrator.schemas import (
-    AgentStep,
     AnswerRequest,
     AnswerResponse,
     ErrorInfo,
     Execution,
     ExecutionStatus,
     MarkdownOutput,
-    StepStatus,
 )
+from chat_orchestrator.steps import Step, ToolStep, answer_step, plan_step, tool_step
 
-MAX_STEP_DETAIL = 1500
-MAX_PLAN_DETAIL = 4000
 # Time kept back for the final answer when the budget runs out
 FINAL_ANSWER_RESERVE = 20.0
 SCAYLE_SOURCE = "scayle-llm"
+LLM_FAILED = "The language model could not be used"
 
 
 class ProfileSource(Protocol):
@@ -52,7 +50,7 @@ class AgentRun:
     """One answered request: the response, and the steps that produced it."""
 
     response: AnswerResponse
-    steps: list[AgentStep]
+    steps: list[Step]
 
 
 class AnswerAgent:
@@ -95,7 +93,7 @@ class AnswerAgent:
         self,
         request: AnswerRequest,
         token: str | None,
-        steps: list[AgentStep] | None = None,
+        steps: list[Step] | None = None,
     ) -> AgentRun:
         """Answer the request. Pass ``steps`` to see them even when it fails."""
         started = time.perf_counter()
@@ -104,7 +102,7 @@ class AnswerAgent:
             async with asyncio.timeout(self._time_budget):
                 response = await self._answer(request, token, steps, started)
         except TimeoutError as exc:
-            steps.append(_step("final_answer", False, None, "Out of time.", started))
+            steps.append(answer_step(len(steps) + 1, "Out of time", ok=False))
             raise ServiceError(
                 504,
                 ErrorCode.ANSWER_TIMEOUT,
@@ -114,15 +112,18 @@ class AnswerAgent:
         finally:
             logger.info(
                 "Steps",
-                steps=[f"{step.action}:{step.status}" for step in steps],
+                steps=[
+                    f"{step.tool if isinstance(step, ToolStep) else step.type}:{step.status}"
+                    for step in steps
+                ],
                 latency_ms=_elapsed_ms(started),
             )
         return AgentRun(response=response, steps=steps)
 
     async def _answer(
-        self, request: AnswerRequest, token: str | None, steps: list[AgentStep], started: float
+        self, request: AnswerRequest, token: str | None, steps: list[Step], started: float
     ) -> AnswerResponse:
-        profiles, failures = await self._load_profiles(request.dataset_ids, token, steps)
+        profiles, failures = await self._load_profiles(request.dataset_ids, token)
         if not profiles:
             raise ServiceError(
                 424,
@@ -152,7 +153,7 @@ class AnswerAgent:
             model=self.model,
             datasets=len(request.dataset_ids),
             profiles_loaded=len(profiles),
-            tool_calls=sum(1 for s in steps if s.action in {t.name for t in self.tools}),
+            tool_calls=sum(1 for s in steps if isinstance(s, ToolStep)),
             question_length=len(request.question),
             latency_ms=_elapsed_ms(started),
         )
@@ -169,9 +170,7 @@ class AnswerAgent:
 
     # The agent loop
 
-    async def _run_agent(
-        self, context: AgentContext, steps: list[AgentStep], started: float
-    ) -> str:
+    async def _run_agent(self, context: AgentContext, steps: list[Step], started: float) -> str:
         tools = {tool.name: tool for tool in self.tools}
         specs = [tool_spec(tool) for tool in self.tools]
         messages: list[dict[str, Any]] = [
@@ -181,7 +180,6 @@ class AnswerAgent:
         deadline = started + self._time_budget
 
         # Plan first, from the dataset profiles, without tools
-        llm_started = time.perf_counter()
         try:
             message = await self._llm.complete(
                 self.model,
@@ -193,22 +191,22 @@ class AnswerAgent:
                 max_tokens=self._max_tokens,
             )
         except ScayleError as exc:
-            raise self._llm_error(exc, steps, llm_started) from exc
+            steps.append(plan_step(1, None, LLM_FAILED))
+            raise self._llm_error(exc) from exc
         plan = strip_thinking(message.get("content"))
+        steps.append(plan_step(1, plan, "The model wrote no plan"))
         if plan:
-            steps.append(_step("plan", True, None, plan, llm_started, limit=MAX_PLAN_DETAIL))
             logger.debug("Plan", plan=plan)
             messages += [
                 {"role": "assistant", "content": f"Plan:\n{plan}"},
                 {"role": "user", "content": EXECUTE_PROMPT},
             ]
-        else:
-            steps.append(_step("plan", False, None, "The model wrote no plan.", llm_started))
 
+        stopped = "Stopped at the step limit"
         for _ in range(self._max_steps):
             if time.perf_counter() > deadline - FINAL_ANSWER_RESERVE:
+                stopped = "Stopped at the time limit"
                 break
-            llm_started = time.perf_counter()
             try:
                 message = await self._llm.complete(
                     self.model,
@@ -219,14 +217,16 @@ class AnswerAgent:
                     max_tokens=self._max_tokens,
                 )
             except ScayleError as exc:
-                raise self._llm_error(exc, steps, llm_started) from exc
+                steps.append(answer_step(len(steps) + 1, LLM_FAILED, ok=False))
+                raise self._llm_error(exc) from exc
 
             tool_calls = message.get("tool_calls") or []
             content = strip_thinking(message.get("content"))
             if not tool_calls:
                 if content:
-                    steps.append(_step("final_answer", True, None, None, llm_started))
+                    steps.append(answer_step(len(steps) + 1, "Finished normally"))
                     return content
+                stopped = "Asked again after an empty reply"
                 break
             messages.append(
                 {"role": "assistant", "content": content or None, "tool_calls": tool_calls}
@@ -238,7 +238,6 @@ class AnswerAgent:
                 )
 
         # Out of steps or time, or the model answered with nothing: ask for the answer.
-        llm_started = time.perf_counter()
         try:
             message = await self._llm.complete(
                 self.model,
@@ -247,13 +246,13 @@ class AnswerAgent:
                 max_tokens=self._max_tokens,
             )
         except ScayleError as exc:
-            raise self._llm_error(exc, steps, llm_started) from exc
-        answer = strip_thinking(message.get("content")) or (
-            "I could not complete an answer to this question."
-        )
-        steps.append(
-            _step("final_answer", True, None, "Written after the step or time limit.", llm_started)
-        )
+            steps.append(answer_step(len(steps) + 1, LLM_FAILED, ok=False))
+            raise self._llm_error(exc) from exc
+        answer = strip_thinking(message.get("content"))
+        if not answer:
+            steps.append(answer_step(len(steps) + 1, "The model wrote no answer", ok=False))
+            return "I could not complete an answer to this question."
+        steps.append(answer_step(len(steps) + 1, stopped))
         return answer
 
     async def _call_tool(
@@ -261,32 +260,39 @@ class AnswerAgent:
         call: dict[str, Any],
         tools: dict[str, Tool],
         context: AgentContext,
-        steps: list[AgentStep],
+        steps: list[Step],
         deadline: float,
     ) -> ToolResult:
+        """Run one tool call and add its step."""
         started = time.perf_counter()
         function = call.get("function") or {}
         name = function.get("name") or "unknown"
         tool = tools.get(name)
         arguments = _parse_arguments(function.get("arguments"))
         if tool is None:
-            result = ToolResult(ok=False, content=f"There is no tool called {name!r}.")
+            message = f"There is no tool called {name!r}."
+            result = ToolResult(ok=False, content=message, error=message)
         elif arguments is None:
-            result = ToolResult(ok=False, content="The tool arguments are not a JSON object.")
+            message = "The tool arguments are not a JSON object."
+            result = ToolResult(ok=False, content=message, error=message)
         else:
             remaining = max(deadline - FINAL_ANSWER_RESERVE - time.perf_counter(), 1.0)
             try:
                 result = await asyncio.wait_for(tool.run(arguments, context), timeout=remaining)
             except TimeoutError:
-                result = ToolResult(ok=False, content="The tool ran out of time.")
+                message = "The tool ran out of time."
+                result = ToolResult(ok=False, content=message, error=message)
             except ScayleError as exc:
                 logger.warning("Tool could not reach the LLM", tool=name, error=str(exc))
-                result = ToolResult(
-                    ok=False, content="The tool could not reach the language model."
-                )
+                message = "The tool could not reach the language model."
+                result = ToolResult(ok=False, content=message, error=message)
             except Exception as exc:
                 logger.exception("Tool failed", tool=name)
-                result = ToolResult(ok=False, content=f"The tool failed: {type(exc).__name__}.")
+                result = ToolResult(
+                    ok=False,
+                    content=f"The tool failed: {type(exc).__name__}.",
+                    error="The tool failed.",
+                )
         logger.info(
             "Tool called",
             tool=name,
@@ -295,7 +301,15 @@ class AnswerAgent:
         )
         logger.debug("Tool arguments", tool=name, arguments=arguments)
         steps.append(
-            _step(name, result.ok, result.dataset_id, result.detail or result.content, started)
+            tool_step(
+                len(steps) + 1,
+                name,
+                arguments,
+                context.profiles,
+                output=result.output,
+                summary=result.summary,
+                error=None if result.ok else result.error,
+            )
         )
         return result
 
@@ -305,13 +319,12 @@ class AnswerAgent:
             for dataset_id, profile in context.profiles.items()
         )
 
-    def _llm_error(self, exc: ScayleError, steps: list[AgentStep], started: float) -> ServiceError:
+    def _llm_error(self, exc: ScayleError) -> ServiceError:
         """The error for an LLM call the answer cannot do without. SCAYLE is not a
         DataGEMS service, so its reply is never copied: the cause says what happened."""
         logger.warning(
             "LLM call failed", error=str(exc), status=exc.status_code, timed_out=exc.timed_out
         )
-        steps.append(_step("llm", False, None, "The language model could not be used.", started))
         if exc.timed_out:
             return ServiceError(
                 504,
@@ -341,16 +354,13 @@ class AnswerAgent:
     # Profiles
 
     async def _load_profiles(
-        self, dataset_ids: list[UUID], token: str | None, steps: list[AgentStep]
+        self, dataset_ids: list[UUID], token: str | None
     ) -> tuple[dict[UUID, dict[str, Any]], list[tuple[UUID, DmmError]]]:
         """The profiles that could be read, and why the others could not."""
 
-        async def load(
-            dataset_id: UUID,
-        ) -> tuple[dict[str, Any] | DmmError, AgentStep]:
-            started = time.perf_counter()
+        async def load(dataset_id: UUID) -> dict[str, Any] | DmmError:
             try:
-                profile = await self._profiles.get_dataset(
+                return await self._profiles.get_dataset(
                     str(dataset_id), token, profile_format=self._profile_format
                 )
             except DmmError as exc:
@@ -360,25 +370,12 @@ class AnswerAgent:
                     dmm_status=exc.status_code,
                     error=str(exc),
                 )
-                return exc, AgentStep(
-                    action="load_profile",
-                    status=StepStatus.FAILED,
-                    dataset_id=dataset_id,
-                    detail=_profile_failure(exc),
-                    latency_ms=_elapsed_ms(started),
-                )
-            return profile, AgentStep(
-                action="load_profile",
-                status=StepStatus.OK,
-                dataset_id=dataset_id,
-                latency_ms=_elapsed_ms(started),
-            )
+                return exc
 
         results = await asyncio.gather(*(load(dataset_id) for dataset_id in dataset_ids))
         profiles: dict[UUID, dict[str, Any]] = {}
         failures: list[tuple[UUID, DmmError]] = []
-        for dataset_id, (outcome, step) in zip(dataset_ids, results, strict=True):
-            steps.append(step)
+        for dataset_id, outcome in zip(dataset_ids, results, strict=True):
             if isinstance(outcome, DmmError):
                 failures.append((dataset_id, outcome))
             else:
@@ -396,34 +393,6 @@ def _parse_arguments(raw: Any) -> dict[str, Any] | None:
     except (TypeError, ValueError):
         return None
     return value if isinstance(value, dict) else None
-
-
-def _step(
-    action: str,
-    ok: bool,
-    dataset_id: UUID | None,
-    detail: str | None,
-    started: float,
-    *,
-    limit: int = MAX_STEP_DETAIL,
-) -> AgentStep:
-    if detail and len(detail) > limit:
-        detail = detail[:limit] + "…"
-    return AgentStep(
-        action=action,
-        status=StepStatus.OK if ok else StepStatus.FAILED,
-        dataset_id=dataset_id,
-        detail=detail,
-        latency_ms=_elapsed_ms(started),
-    )
-
-
-def _profile_failure(exc: DmmError) -> str:
-    if exc.status_code in (401, 403):
-        return "Not allowed to read this dataset."
-    if exc.status_code == 404:
-        return "Dataset not found."
-    return "The dataset's profile could not be loaded."
 
 
 def _dataset_error(dataset_id: UUID, exc: DmmError) -> dict[str, Any]:

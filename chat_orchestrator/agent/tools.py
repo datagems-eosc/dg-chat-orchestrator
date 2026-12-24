@@ -24,6 +24,7 @@ from chat_orchestrator.clients.cdd import MAX_TOP_K
 from chat_orchestrator.clients.dmm import dataset_name
 from chat_orchestrator.profiles import only_tables
 from chat_orchestrator.qa import ResultError, ResultStore, TabularQA, TextQA
+from chat_orchestrator.qa.models import TextAnswer
 from chat_orchestrator.qa.results import StoredResult, input_names
 from chat_orchestrator.qa.tabular.store import TableSession
 from chat_orchestrator.qa.text_qa import (
@@ -31,6 +32,14 @@ from chat_orchestrator.qa.text_qa import (
     DEFAULT_TOP_K_PER_VALUE,
     MAX_VALUE_SEARCHES,
     VALUE_PLACEHOLDER,
+)
+from chat_orchestrator.steps import (
+    INVALID_INPUT,
+    Passage,
+    TableOutput,
+    TextOutput,
+    rows_summary,
+    table_output,
 )
 
 
@@ -69,16 +78,12 @@ class ToolResult:
     content: str
     # (dataset id, object id) of what the result came from
     sources: tuple[tuple[UUID, str | None], ...] = ()
-    # Short note for the step: the question asked, the code that ran
-    detail: str | None = None
-    # The dataset the step was about, when it has no sources
-    about: UUID | None = None
-
-    @property
-    def dataset_id(self) -> UUID | None:
-        if self.about is not None:
-            return self.about
-        return self.sources[0][0] if self.sources else None
+    # For the step in the response: what the tool returned, and that in one line
+    output: TableOutput | TextOutput | None = None
+    summary: str | None = None
+    # When it failed: why, as the response may show it. ``content`` is for the LLM only:
+    # it can hold ids, advice to the LLM and raw database errors
+    error: str = INVALID_INPUT
 
 
 class Tool(Protocol):
@@ -157,6 +162,26 @@ def _value_column(result: StoredResult, requested: Any) -> tuple[str | None, str
     return (
         None,
         f"Name the column of {result.name} that holds the values in value_column: {listed}.",
+    )
+
+
+def _text_result(answer: TextAnswer) -> ToolResult:
+    if not answer.ok:
+        # text_qa writes these messages itself, for a search that failed
+        return ToolResult(ok=False, content=answer.content, error=answer.content)
+    summary = "Answer found" if answer.found else "Answer not found"
+    if answer.failed_searches:
+        summary += f", {answer.failed_searches} of {answer.searches} searches failed"
+    return ToolResult(
+        ok=True,
+        content=answer.content,
+        sources=tuple(answer.sources),
+        output=TextOutput(
+            found=answer.found,
+            answer=answer.answer,
+            sources=[Passage(number=number, text=text) for number, text in answer.cited],
+        ),
+        summary=summary,
     )
 
 
@@ -243,10 +268,10 @@ class TextQATool:
         try:
             inputs = context.results.get(input_names(arguments.get("inputs")))
         except ResultError as exc:
-            return ToolResult(ok=False, about=dataset_id, content=f"Invalid inputs: {exc}.")
+            return ToolResult(ok=False, content=f"Invalid inputs: {exc}.")
         top_k, error = _passages(arguments.get("passages"))
         if error:
-            return ToolResult(ok=False, about=dataset_id, content=error)
+            return ToolResult(ok=False, content=error)
         search_each = _question(arguments, "search_each")
         if search_each is not None:
             return await self._run_each(
@@ -266,19 +291,7 @@ class TextQATool:
             values_from=names,
             top_k=top_k,
         )
-        using = f", passages mentioning values of {names}" if inputs else ""
-        detail = (
-            f'searched "{question}" in {dataset_names.get(dataset_id, dataset_id)} → '
-            f"{answer.passages_found} passages{using} → "
-            f"{'found' if answer.found else 'not found'}"
-        )
-        return ToolResult(
-            ok=answer.ok,
-            content=answer.content,
-            sources=tuple(answer.sources),
-            detail=detail if answer.ok else answer.content,
-            about=dataset_id,
-        )
+        return _text_result(answer)
 
     @staticmethod
     def _refuse_tables_only(dataset_id: UUID, context: AgentContext) -> ToolResult | None:
@@ -296,7 +309,11 @@ class TextQATool:
             f"tabular_qa with dataset_id {dataset_id} and the table ids it needs ({listed}), "
             "and change the plan accordingly."
         )
-        return ToolResult(ok=False, about=dataset_id, content=message, detail=message)
+        return ToolResult(
+            ok=False,
+            content=message,
+            error="This dataset has only tables, so its text cannot be searched.",
+        )
 
     async def _run_each(
         self,
@@ -311,7 +328,7 @@ class TextQATool:
         """Search once per value of the one input result, then answer once."""
 
         def refuse(message: str) -> ToolResult:
-            return ToolResult(ok=False, about=dataset_id, content=message)
+            return ToolResult(ok=False, content=message)
 
         if VALUE_PLACEHOLDER not in search_each:
             return refuse(f"search_each must contain {VALUE_PLACEHOLDER} where the value goes.")
@@ -343,19 +360,7 @@ class TextQATool:
             values_from=f'{result.name} ("{column}")',
             top_k=top_k,
         )
-        failed = f", {answer.failed_searches} failed" if answer.failed_searches else ""
-        detail = (
-            f'searched "{search_each}" for {len(values)} values of {result.name} '
-            f"in {dataset_names.get(dataset_id, dataset_id)}{failed} → "
-            f"{answer.passages_found} passages → {'found' if answer.found else 'not found'}"
-        )
-        return ToolResult(
-            ok=answer.ok,
-            content=answer.content,
-            sources=tuple(answer.sources),
-            detail=detail if answer.ok else answer.content,
-            about=dataset_id,
-        )
+        return _text_result(answer)
 
 
 class TabularQATool:
@@ -424,21 +429,15 @@ class TabularQATool:
             results=context.results,
             inputs=inputs,
         )
-        if answer.ok and answer.result is not None:
-            used = f" using {', '.join(r.name for r in inputs)}" if inputs else ""
-            if answer.databases:
-                used += f" on database {', '.join(answer.databases)}"
-            detail = (
-                f"sql{used} → {answer.result.name} ({answer.result.row_count} rows): {answer.sql}"
-            )
-        else:
-            detail = answer.content
+        output = table_output(answer.result, answer.sql) if answer.result is not None else None
         return ToolResult(
             ok=answer.ok,
             content=answer.content,
             sources=tuple((dataset_id, table_id) for table_id in answer.table_ids)
             or ((dataset_id, None),),
-            detail=detail,
+            output=output,
+            summary=rows_summary(output.row_count) if output is not None else None,
+            error=answer.error or INVALID_INPUT,
         )
 
 

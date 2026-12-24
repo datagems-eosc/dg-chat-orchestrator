@@ -33,6 +33,8 @@ class TabularAnswer:
     sql: str | None = None
     # The saved result, when the answer succeeded
     result: StoredResult | None = None
+    # When it failed: why, without the raw error (shown in the response's steps)
+    error: str | None = None
 
 
 @dataclass
@@ -41,6 +43,9 @@ class TextAnswer:
     found: bool
     # The answer and the passages it used, as the agent reads them
     content: str
+    # For the steps: the answer alone, and the passages it cites (number, text)
+    answer: str = ""
+    cited: list[tuple[int, str]] = field(default_factory=list)
     # (dataset id, object id) of each passage the answer relied on
     sources: list[tuple[UUID, str | None]] = field(default_factory=list)
     # Passages the search for the question returned (all searches, without duplicates)

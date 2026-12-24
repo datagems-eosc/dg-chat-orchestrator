@@ -189,7 +189,27 @@ def test_the_response_is_what_the_gateway_returns_for_the_same_idd_answer():
     with make(FakeIdd(idd_answer)) as client:
         response = ask(client, [ERA5])
 
-    assert response.json() == gateway_result
+    body = response.json()
+    body.pop("steps")  # the only field the Gateway's model does not have
+    assert body == gateway_result
+
+
+def test_an_era5land_answer_has_one_step_without_the_rows():
+    with make(FakeIdd()) as client:
+        response = ask(client, [ERA5])
+
+    assert response.json()["steps"] == [
+        {
+            "step": 1,
+            "type": "tool",
+            "status": "ok",
+            "title": 'Queried "Era5land" with in-dataset discovery',
+            "summary": "1 row",
+            "tool": "in_dataset_discovery",
+            "input": {"question": QUESTION},
+            "output": {"sql": SQL, "rowCount": 1, "columns": ["avg_tmean_celsius"]},
+        }
+    ]
 
 
 @pytest.mark.parametrize("dataset_ids", [[ERA5, DATASET_A], [DATASET_A]])
@@ -242,6 +262,9 @@ def test_a_question_idd_cannot_answer_is_a_failed_entry_with_its_message():
         "kindName": "None",
         "message": "The question cannot be answered.",
     }
+    [step] = body["steps"]
+    assert (step["status"], step["error"]) == ("failed", "The question cannot be answered.")
+    assert "output" not in step
 
 
 def test_an_idd_result_without_rows_is_a_failed_entry_with_the_sql():
@@ -314,6 +337,7 @@ def test_era5land_left_alone_by_the_grant_check_goes_to_idd_and_reports_the_othe
     assert denied["status"] == 1 and denied["error"]["code"] == "DATASET_NOT_ALLOWED"
     assert denied["result"]["message"].startswith("One of the selected datasets")
     assert answered["result"]["kind"] == 1
+    assert len(body["steps"]) == 1  # kept when the failed entry is added
     assert idd.calls == [{"question": QUESTION, "token": token}]
 
 
@@ -336,7 +360,7 @@ def test_is_era5land_reads_the_database_name():
 def test_every_idd_row_is_returned():
     rows = [{"day": i, "t": i / 2} for i in range(600)]
     result = {"sql_query": "SELECT 1", "sql_results": {"status": "success", "data": rows}}
-    table = from_idd(result, "q").entries[0].result.table
+    table = from_idd(result, "q", "Era5land").entries[0].result.table
     assert [c.name for c in table.columns] == ["day", "t"]
     assert len(table.rows) == 600 and table.rows[-1].row_number == 599
 

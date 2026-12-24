@@ -78,6 +78,12 @@ def _source_label(chunk: Chunk, dataset_names: dict[UUID, str]) -> str:
     return "; ".join(parts)
 
 
+def _passage_text(chunk: Chunk) -> str:
+    """The passage as the LLM reads it: on one line, cut at ``MAX_PASSAGE_CHARS``."""
+    content = " ".join(chunk.content.split())
+    return content if len(content) <= MAX_PASSAGE_CHARS else content[:MAX_PASSAGE_CHARS] + "…"
+
+
 def _similarity(chunk: Chunk) -> float:
     return chunk.similarity if chunk.similarity is not None else 0.0
 
@@ -92,10 +98,7 @@ def number_passages(
     blocks: list[str] = []
     total = 0
     for chunk in ordered:
-        content = " ".join(chunk.content.split())
-        if len(content) > MAX_PASSAGE_CHARS:
-            content = content[:MAX_PASSAGE_CHARS] + "…"
-        block = f"[{len(used) + 1}] ({_source_label(chunk, dataset_names)})\n{content}"
+        block = f"[{len(used) + 1}] ({_source_label(chunk, dataset_names)})\n{_passage_text(chunk)}"
         if used and total + len(block) > MAX_TOTAL_CHARS:
             break
         used.append(chunk)
@@ -125,6 +128,16 @@ def passages_mentioning(chunks: list[Chunk], values: list[str]) -> tuple[list[Ch
             mentioned |= found
     order = {value: index for index, value in enumerate(values)}
     return kept, sorted(mentioned, key=lambda v: order.get(v, len(order)))
+
+
+def _nothing_found(answer: str, **counts: int) -> TextAnswer:
+    return TextAnswer(
+        ok=True,
+        found=False,
+        content=f"Found in passages: no\nAnswer: {answer}",
+        answer=answer[0].upper() + answer[1:],
+        **counts,
+    )
 
 
 def _search_failed(name: str, exc: CddError) -> TextAnswer:
@@ -181,24 +194,15 @@ class TextQA:
             return _search_failed(name, exc)
         selected = [c for c in hits if c.dataset_id == dataset_id]
         if not selected:
-            return TextAnswer(
-                ok=True,
-                found=False,
-                content=f"Found in passages: no\nAnswer: the search in {name} returned no "
-                "passages for this question.",
-            )
+            return _nothing_found(f"the search in {name} returned no passages for this question.")
         searched = len(selected)
         note = ""
         if values is not None:
             selected, mentioned = passages_mentioning(selected, values)
             if not selected:
-                return TextAnswer(
-                    ok=True,
-                    found=False,
-                    content=(
-                        f"Found in passages: no\nAnswer: none of the {searched} passages mentions "
-                        f"any of the {len(values)} values of {values_from or 'the inputs'}."
-                    ),
+                return _nothing_found(
+                    f"none of the {searched} passages mentions any of the {len(values)} values "
+                    f"of {values_from or 'the inputs'}.",
                     passages_found=searched,
                 )
             listed = ", ".join(mentioned[:MAX_LISTED_MATCHES])
@@ -277,12 +281,8 @@ class TextQA:
         if error is not None and len(failed) == len(values):
             return dataclasses.replace(_search_failed(name, error), **counts)
         if not merged:
-            return TextAnswer(
-                ok=True,
-                found=False,
-                content=f"Found in passages: no\nAnswer: none of the {len(values)} searches in "
-                f"{name} returned passages.",
-                **counts,
+            return _nothing_found(
+                f"none of the {len(values)} searches in {name} returned passages.", **counts
             )
         ordered = sorted(merged, key=lambda key: (first_value[key], -_similarity(merged[key])))
         labelled = [
@@ -355,6 +355,8 @@ class TextQA:
             ok=True,
             found=found,
             content=content,
+            answer=answer,
+            cited=[(used.index(c) + 1, _passage_text(c)) for c in cited],
             sources=list(dict.fromkeys((c.dataset_id, c.object_id) for c in cited)),
             passages_found=searched,
         )

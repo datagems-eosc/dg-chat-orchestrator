@@ -11,6 +11,7 @@
 | `agent/agent.py` | The answer agent: loads profiles, plans, calls the tools step by step, writes the answer |
 | `agent/prompts.py` | What the agent tells the LLM |
 | `agent/tools.py` | The tools offered to the LLM: `text_qa`, `tabular_qa` |
+| `steps.py` | The steps shown in the response: the plan, each tool call, the answer |
 | `qa/text_qa.py` | Searches cross-dataset discovery for its question, in one dataset, with the caller's token, and answers only from the passages that search returns |
 | `qa/tabular/` | Answers over the tables of one dataset: `TabularQA` has the LLM write one DuckDB `SELECT` that joins the tables it needs. `store.py` attaches them read-only: the dataset's files (read from `DATA_ROOT`, `/s3` in Kubernetes, and only read; loaded into a DuckDB database per dataset, one table per file, in a temporary folder of the request's own that is deleted when the request ends: `TableSession`), the PostgreSQL database a profile names (`dg:DatabaseConnection`), through DuckDB's postgres extension with a read-only database user, and the request's results database |
 | `qa/tabular/executor.py` | Runs the generated SQL, and nothing else does: a single `SELECT`, without table functions that run SQL text or show settings, on a connection where every source is attached read-only, file and network access are off and the configuration is locked; interrupted at 30 s. No generated Python is run anywhere |
