@@ -10,7 +10,7 @@ from chat_orchestrator import APP_VERSION, __version__
 from chat_orchestrator.agent import AnswerAgent, ChatModel
 from chat_orchestrator.agent.tools import default_tools
 from chat_orchestrator.auth import TokenVerifier
-from chat_orchestrator.clients import CddClient, DmmClient, GatewayClient
+from chat_orchestrator.clients import CddClient, DmmClient, GatewayClient, IddClient
 from chat_orchestrator.config import Settings, get_settings
 from chat_orchestrator.errors import install_error_handlers, internal_error_response
 from chat_orchestrator.llm import ScayleClient
@@ -71,10 +71,11 @@ def create_app(
     passage_search: PassageSearch | None = None,
     table_store: TableStore | None = None,
     gateway: GatewayClient | None = None,
+    idd: IddClient | None = None,
 ) -> FastAPI:
     """The service. The clients default to the real ones built from ``settings``; tests
     and local runs pass stand-ins (a model, profiles, passage search, table store,
-    dataset grants)."""
+    dataset grants, in-dataset discovery)."""
     settings = settings or get_settings()
     setup_logging(json_logs=settings.log_json, log_level=settings.log_level)
 
@@ -104,6 +105,12 @@ def create_app(
             base_url=settings.gateway_api_url,
             verify_ssl=settings.gateway_verify_ssl,
             timeout=settings.gateway_timeout,
+        )
+    if idd is None and settings.idd_base_url:
+        idd = IddClient(
+            base_url=settings.idd_base_url,
+            verify_ssl=settings.idd_verify_ssl,
+            timeout=settings.idd_timeout,
         )
     if table_store is None:
         table_store = TableStore(
@@ -162,6 +169,7 @@ def create_app(
             profiles=type(dmm).__name__,
             passages=type(passage_search).__name__,
             tables=type(table_store).__name__,
+            era5land=type(idd).__name__ if idd is not None else "agent",
             data_root=settings.data_root,
             auth=settings.enable_auth,
         )
@@ -171,7 +179,7 @@ def create_app(
                 "Use this for local runs only."
             )
         yield
-        for client in (llm, dmm, passage_search, gateway):
+        for client in (llm, dmm, passage_search, gateway, idd):
             close = getattr(client, "aclose", None)
             if close is not None:
                 await close()
@@ -191,6 +199,7 @@ def create_app(
     app.state.dmm = dmm
     app.state.passage_search = passage_search
     app.state.gateway = gateway
+    app.state.idd = idd
     app.state.agent = agent
     app.state.token_verifier = token_verifier
 

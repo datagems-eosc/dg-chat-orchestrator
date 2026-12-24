@@ -3,6 +3,33 @@
 Release notes per version. The GitHub Release of each tag shows its section, followed by
 the commits since the previous tag and the issues of the milestone named like the tag.
 
+## v1.1.0
+
+### Added
+
+- **ERA5-Land questions go to in-dataset discovery.** When the only dataset of a question
+  is ERA5-Land, `POST /api/v1/answer` sends the question to in-dataset discovery's
+  weather agent (`GET /explore`, ZHAW) instead of the agent. That agent finds the places
+  named in the question and writes SQL for the ERA5-Land database. The response keeps
+  its shape: one `markdown` output with the rows found and the SQL that was run. A
+  question IDD cannot answer gets "The Era5land data cannot answer this question.".
+  Any other selection, with or without ERA5-Land, goes to the agent as before.
+  - A dataset is ERA5-Land when its profile names the database `ERA5LAND_DATABASE`
+    (`ds_era5_land`). All copies of the dataset on dev name it.
+  - The grant check runs first, so a selection that is ERA5-Land only after datasets
+    without a grant are left out also goes to IDD, with `status: partial`.
+  - Off when `IDD_BASE_URL` is empty. New settings: `IDD_BASE_URL`, `IDD_VERIFY_SSL`,
+    `IDD_TIMEOUT` (180 s), `ERA5LAND_DATABASE`.
+  - New error code `IDD_ERROR` (424). A 401 from IDD is a 401, an IDD timeout is
+    `504 ANSWER_TIMEOUT`.
+  - The health check reports `idd` when `IDD_BASE_URL` is set.
+
+### Dependencies
+
+- In-dataset discovery `GET /explore` (v1.9.0). The caller's token is forwarded, so it
+  must carry the `in-dataset-discovery` audience. IDD does not check dataset grants on
+  this endpoint; this service does, before calling it.
+
 ## v1.0.0
 
 The first release, under the DataGEMS release process (datagems-eosc/dg-feature-tracking#7):

@@ -59,4 +59,16 @@ Hosts have no default: they differ per environment. The service does not start w
 | `DATABASE_USER`, `DATABASE_PASSWORD` | empty | Read-only user of the dataset databases (`dg:DatabaseConnection`); without them those datasets fail with a clear message |
 | `DUCKDB_EXTENSION_DIR` | set in the image | Where DuckDB finds its postgres extension |
 
+## ERA5-Land
+
+When the only dataset of a question is ERA5-Land, the question goes to in-dataset
+discovery's weather agent (`GET /explore`) instead of the agent. See
+[Architecture](architecture.md#era5-land-questions).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `IDD_BASE_URL` | empty | In-dataset discovery: `http://in-dataset-discovery.zhaw.svc.cluster.local:8080` in Kubernetes. Empty: ERA5-Land questions go to the agent too |
+| `IDD_VERIFY_SSL`, `IDD_TIMEOUT` | `true`, `180` | IDD's weather agent takes 25 to 50 s per question on dev |
+| `ERA5LAND_DATABASE` | `ds_era5_land` | The database a dataset's profile must name to count as ERA5-Land. IDD's `DB_NAME_ERA5LAND` |
+
 `make test-live` also reads `LIVE_DMM_TOKEN` and `LIVE_DATASET_ID`.

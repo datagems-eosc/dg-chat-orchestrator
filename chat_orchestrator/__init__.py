@@ -1,6 +1,6 @@
 import os
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 # The release tag the image was built from (docker-publish.yml passes it as a build
 # argument), reported by the health endpoints. "v" + __version__ outside an image.

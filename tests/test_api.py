@@ -174,8 +174,8 @@ def test_liveness_and_readiness(client):
 
 
 def test_root_and_health_check_report_the_release(client):
-    assert client.get("/").json()["version"] == "v1.0.0"
-    assert client.get("/monitoring/health-check").json()["version"] == "v1.0.0"
+    assert client.get("/").json()["version"] == "v1.1.0"
+    assert client.get("/monitoring/health-check").json()["version"] == "v1.1.0"
 
 
 def test_health_check_reports_healthy(client):

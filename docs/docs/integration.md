@@ -125,12 +125,18 @@ language model in `causes`. Codes: [Status & Error Codes](error-codes.md).
    step found). CDD requires the audience `cross-dataset-discovery-api` and the role
    `dg_user`, and searches only datasets the user may search.
 
-So the exchanged token must carry `dg-chat-orchestrator`, `data-model-management-api`
-and `cross-dataset-discovery-api`. Adding a `dg-chat-orchestrator` client to the
+6. When the only dataset left is ERA5-Land, the service forwards **the same token** to
+   in-dataset discovery's weather agent (`GET /explore`) instead of running the agent.
+   IDD requires the audience `in-dataset-discovery` and a realm role (`dg_user`,
+   `dg_admin` or `dg_system`). It does not check dataset grants on this endpoint: step 3
+   already did. See [Architecture](architecture.md#era5-land-questions).
+
+So the exchanged token must carry `dg-chat-orchestrator`, `data-model-management-api`,
+`cross-dataset-discovery-api` and, for ERA5-Land questions, `in-dataset-discovery`. Adding a `dg-chat-orchestrator` client to the
 `datagems` client scope in both realms (`dev`, `app`) adds the first one. The scope
 already carries the other two: a dev token with scope `datagems` (checked 2026-12-22)
 has `data-model-management-api`, `cross-dataset-discovery-api` and `dg-app-api`, which the
-grant query needs.
+grant query needs. It also has `in-dataset-discovery` (checked 2026-12-24).
 
 ## Gateway Changes (dg-app-api)
 
@@ -238,4 +244,5 @@ A dataset id the token's user may not see comes back as a `DATASET_NOT_ALLOWED` 
 5. **CDD's audience**: does the token exchanged with scope `datagems` carry
    `cross-dataset-discovery-api`, so that the service can search CDD with it?
 6. **In-dataset discovery**: does `in-data-explore` stay for the cases it already handles,
-   or does the chat orchestrator replace it for all questions?
+   or does the chat orchestrator replace it for all questions? For now the service
+   calls IDD's weather agent itself when ERA5-Land is the only dataset.

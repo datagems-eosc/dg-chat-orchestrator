@@ -1,6 +1,6 @@
 [project]
 name = "chat_orchestrator"
-version = "1.0.0"
+version = "1.1.0"
 description = "Chat orchestrator of the DataGEMS platform: answers a user's question from the datasets cross-dataset discovery found"
 authors = [{ name = "DataGEMS", email = "mxydas@athenarc.gr" }]
 readme = "README.md"

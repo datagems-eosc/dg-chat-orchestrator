@@ -53,6 +53,44 @@ A dataset whose profile cannot be read (no permission, not found, DMM down) is l
 and listed in `execution.errors`, with `status: partial`. The request still succeeds;
 only when no dataset can be read does it fail (`NO_DATASET_READABLE`).
 
+## ERA5-Land Questions
+
+In-dataset discovery (IDD, ZHAW) has a pipeline built for the ERA5-Land dataset: it
+finds the places named in the question (Wikidata and OpenStreetMap), turns them into
+grid coordinates and writes SQL for the ERA5-Land database, with examples and an
+ontology made for it. The agent has none of this, and ERA5-Land's tables are too large
+for it to explore. So when ERA5-Land is the only dataset left after the grant check,
+the endpoint calls IDD instead of the agent:
+
+```mermaid
+sequenceDiagram
+    participant GW as Gateway
+    participant CO as Chat orchestrator
+    participant DMM
+    participant IDD as In-dataset discovery
+    GW->>CO: POST /api/v1/answer (question, one dataset)
+    CO->>CO: validate token, check the dataset grant
+    CO->>DMM: GET /api/v1/dataset/get/{id}?format=croissant (caller's token)
+    DMM-->>CO: profile: its database is ds_era5_land
+    CO->>IDD: GET /explore?question=... (caller's token)
+    IDD-->>CO: SQL and the rows it returned
+    CO-->>GW: execution: Markdown answer (rows table, SQL)
+```
+
+- A dataset is ERA5-Land when its profile names the database `ERA5LAND_DATABASE`
+  (`ds_era5_land`), the rule IDD itself uses. There are several copies of the dataset,
+  and they all name it.
+- Any other selection goes to the agent: ERA5-Land with other datasets, or other
+  datasets only. So does ERA5-Land when `IDD_BASE_URL` is empty, or when its profile
+  cannot be read (the agent then reports that).
+- The response has the same shape as the agent's: one `markdown` output with the rows
+  (at most 50) and the SQL IDD ran. When IDD cannot answer (`QUESTION_UNANSWERABLE`, or
+  no rows from a query), the output says so. The Gateway and the UI do not see which
+  path answered.
+- IDD's `GET /explore` does not check dataset grants. This service checks them before
+  calling it, with the caller's token, which IDD needs with its audience
+  (`in-dataset-discovery`).
+
 ## The Answer Agent
 
 The agent is an LLM on SCAYLE that is given the question, the profiles (which files and
