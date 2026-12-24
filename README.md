@@ -15,7 +15,7 @@ classified the input as a `question`, not a dataset search.
 The response is the Gateway's `InDataExplore` model, the one `in-data-explore` returns
 today, so the Gateway can return it as it comes: a `markdown` entry from the agent, or,
 for a question on ERA5-Land alone, in-dataset discovery's rows as a `table` entry with
-its SQL. `steps` says how the answer was found: the plan, each tool call with its input
+its SQL (run as an Analytical Pattern through DMM, which keeps it in its AP log). `steps` says how the answer was found: the plan, each tool call with its input
 and output, and the answer. Datasets that could not be used are failed entries. Failures use the DataGEMS
 common error format (dg-feature-tracking#9).
 
@@ -25,8 +25,8 @@ common error format (dg-feature-tracking#9).
 > (passages from cross-dataset discovery). Changes per version: [CHANGELOG.md](CHANGELOG.md).
 
 **Documentation:** <https://datagems-eosc.github.io/dg-chat-orchestrator/> (sources in
-[docs/](docs/)). The [Architecture](docs/docs/architecture.md) page describes the planned
-agent loop; the [Integration Guide](docs/docs/integration.md) has the API contract.
+[docs/](docs/)). The [Architecture](docs/docs/architecture.md) page describes the agent
+loop and the ERA5-Land route; the [Integration Guide](docs/docs/integration.md) has the API contract.
 
 ## How it will work
 

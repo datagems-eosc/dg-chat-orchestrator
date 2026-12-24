@@ -50,6 +50,12 @@ the commits since the previous tag and the issues of the milestone named like th
   in-dataset discovery. The Gateway's `InDataExplore` needs this
   field added to pass it on.
 
+### Known issues
+
+- In-dataset discovery v1.9.0's `explore4ap` does not answer within 300 s a question
+  that is not about the weather, on ERA5-Land alone, so such a question ends in
+  `504 ANSWER_TIMEOUT` (its `GET /explore` refuses it with `QUESTION_UNANSWERABLE`).
+
 ### Dependencies
 
 - DMM `POST /api/v1/in-dataset-discovery/explore`, and behind it in-dataset discovery

@@ -30,8 +30,8 @@ Requested through the [project-sms](https://github.com/datagems-eosc/project-sms
    dataset databases (the same as cross-dataset discovery).
 2. **AAI**: a Keycloak client and audience `dg-chat-orchestrator`, in the `datagems`
    client scope, in the `dev` and `app` realms.
-3. **Image**: push the tag `v1.0.0` in this repository. The release workflow runs the
-   tests, publishes the image and the GitHub Release.
+3. **Image**: push the release tag (`v1.0.0` for the first release) in this repository.
+   The release workflow runs the tests, publishes the image and the GitHub Release.
 
 Then run the deploy script of the deployment repository.
 

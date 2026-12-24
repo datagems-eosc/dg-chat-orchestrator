@@ -14,9 +14,10 @@ the Gateway's `InDataExplore` model, the one the chat reads today.
 
     An LLM agent on SCAYLE answers from the selected datasets, as described in
     [Architecture](architecture.md), as one Markdown entry. Questions on ERA5-Land
-    alone go to in-dataset discovery's weather agent and come back as a table with its
-    SQL. Table entries for the agent's own queries and suggested datasets are planned
-    for the next releases (dg-app-ui#421).
+    alone go to in-dataset discovery's weather agent, as an Analytical Pattern through
+    DMM, and come back as a table with its SQL. Every answer lists its `steps`. Table
+    entries for the agent's own queries and suggested datasets are planned for the next
+    releases (dg-app-ui#421).
 
 ## Where It Sits
 
@@ -26,9 +27,10 @@ flowchart LR
     GW --> ID[Intent disambiguation]
     GW --> CDD[Cross-dataset discovery]
     GW -->|question, dataset ids| CO[Chat orchestrator]
-    CO -->|profiles, caller's token| DMM[DMM]
+    CO -->|profiles; ERA5-Land APs, caller's token| DMM[DMM]
     CO -->|passage searches, caller's token| CDD
     DMM --> MoMa[(MoMa)]
+    DMM -->|explore4ap| IDD[In-dataset discovery]
     CO -->|LLM calls| SC[SCAYLE LLM API]
 ```
 
@@ -40,7 +42,8 @@ flowchart LR
 4. The service keeps the datasets the user may search (their context grants, read from
    the Gateway), reads each one's profile from DMM with the user's token, searches
    cross-dataset discovery for the passages each text step needs, queries the tables
-   each table step needs, then writes the answer.
+   each table step needs, then writes the answer. When ERA5-Land is the only dataset,
+   it sends DMM an Analytical Pattern for in-dataset discovery instead.
 
 ## Key Features
 

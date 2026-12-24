@@ -96,8 +96,75 @@ An answer from in-dataset discovery (ERA5-Land alone), as the Gateway builds it:
 
 A selected dataset that could not be used (no search grant, profile not readable) is a
 failed entry (`status` `1`, `result.kind` `0`) with a `message` the user may see and its
-`error`. A question in-dataset discovery cannot answer is a failed entry too, with its
-`message`. The other entries still answer: the response is 200.
+`error`. The other entries still answer: the response is 200, and `status` is `0` while
+one entry succeeded:
+
+```json
+{
+  "question": "How many cities are in the meteorological data?",
+  "status": 0,
+  "statusName": "Success",
+  "entries": [
+    {
+      "process": {"kind": 0, "kindName": "None"},
+      "result": {"kind": 0, "kindName": "None",
+                 "message": "One of the selected datasets could not be used: you are not allowed to search its content."},
+      "status": 1,
+      "statusName": "Error",
+      "error": {"source": "dg-chat-orchestrator", "code": "DATASET_NOT_ALLOWED", "visibility": "user",
+                "message": "One of the selected datasets could not be used: you are not allowed to search its content.",
+                "context": {"datasetId": "b4a9ecc7-03d3-4f3e-b6a9-56a9566f0263",
+                            "grants": ["dg_ds-power-search", "dg_ds-search"]},
+                "correlationId": "edc5df5a-e1e0-4663-8a50-e3a1e496865a", "causes": []}
+    },
+    {
+      "process": {"kind": 0, "kindName": "None"},
+      "result": {"kind": 2, "kindName": "Markdown",
+                 "markdown": "**54 cities** are represented in the meteorological data. ..."},
+      "status": 0,
+      "statusName": "Success"
+    }
+  ]
+}
+```
+
+**No answer.** When the data does not cover the question, the agent says so in a
+Markdown entry, like any answer. On ERA5-Land alone, a question in-dataset discovery
+cannot answer (`QUESTION_UNANSWERABLE`), or a query without rows, is a failed entry with
+`result.kind` `0` and its `message`, e.g. "The question cannot be answered from this
+dataset."; with no other entry, `status` is `1`. A caller shows that message, never an
+empty answer.
+
+### Errors
+
+A request that cannot be answered at all is a 4XX or 5XX in the common error format,
+without `entries`. For example, without a token (401):
+
+```json
+{
+  "source": "dg-chat-orchestrator",
+  "code": "UNAUTHORIZED",
+  "visibility": "user",
+  "message": "You need to sign in to ask questions.",
+  "context": {"reason": "Missing bearer token"},
+  "correlationId": "3100ae0d-50ea-44b3-92ff-a83480d07ded",
+  "causes": []
+}
+```
+
+The codes and when each one is returned: [Status & Error Codes](error-codes.md).
+
+### Timing
+
+On dev, an agent answer takes 5 to 50 s (text searches are the slow part), and an
+ERA5-Land answer 25 to 45 s. The agent stops at `AGENT_TIME_BUDGET` (180 s) and an
+ERA5-Land question at `ERA5LAND_TIMEOUT` (180 s), with `504 ANSWER_TIMEOUT`. One plain
+request is enough; a caller's timeout should be above 180 s.
+
+**Known issue (in-dataset discovery v1.9.0):** for a question that is not about the
+weather, on ERA5-Land alone, in-dataset discovery's `explore4ap` does not answer within
+300 s (its `GET /explore` refuses the same question with `QUESTION_UNANSWERABLE` in about
+90 s). Such a question ends in `504 ANSWER_TIMEOUT` until in-dataset discovery fixes it.
 
 Fields that have no value are left out, as the Gateway does. Callers should ignore
 fields and kinds they do not know.

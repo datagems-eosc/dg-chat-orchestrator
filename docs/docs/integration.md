@@ -113,9 +113,9 @@ language model in `causes`. Codes: [Status & Error Codes](error-codes.md).
 | 401 | Token missing, expired, wrong issuer, or without the `dg-chat-orchestrator` audience | A configuration problem (AAI scope); forward as an underpinning failure |
 | 403 | Token without `dg_user` or a privileged realm role (`FORBIDDEN`), or no search grant on any selected dataset (`NO_DATASET_ALLOWED`) | `NO_DATASET_ALLOWED` should not happen behind the Gateway's own dataset check; forward it (`visibility: user`) |
 | 422 | Invalid body | Validate in the Gateway's lookup validator first |
-| 424 | The dataset grants could not be read from the Gateway, none of the datasets could be read, or the language model could not be used | Forward the error, with its causes |
+| 424 | The dataset grants could not be read from the Gateway, none of the datasets could be read, the language model could not be used, or DMM or in-dataset discovery failed on an ERA5-Land question (`IDD_ERROR`) | Forward the error, with its causes |
 | 503 | The AAI's signing keys could not be fetched | Underpinning failure; retrying later may succeed |
-| 504 | The answer, or the language model, took too long | Forward the error |
+| 504 | The answer, the language model, or DMM and in-dataset discovery took too long. Answers take 5 to 50 s on dev, at most 180 s, so the Gateway's timeout for this call should be above 180 s | Forward the error |
 
 ## Authentication and Dataset Access
 
@@ -205,8 +205,13 @@ tables with their SQL (kind 1), Markdown answers (kind 2) and the map coordinate
 - **Every question** (intent `question`): call the new Gateway endpoint with the same
   payload as `searchInDataExplore`, in `src/hooks/useApi.ts` and
   `src/components/Chat/Chat.tsx`.
+- **Markdown entries** (`result.kind` 2): render `result.markdown` with Chat's Markdown
+  component; raw HTML is not rendered.
 - **Failed entries** (`status` 1) are skipped by `readAnswer` today (`hasMissingPart`).
-  *Suggested:* show their `result.message` as a short note under the answer.
+  Show their `result.message` as a short note under the answer. When no entry
+  succeeded (`status` 1), show that message, never an empty bubble.
+- **`steps`** can be ignored for now (it does not reach the UI until the Gateway's model
+  has it).
 - **Errors:** the common error format, as Chat already handles it (#411).
 
 Dataset search (intent `dataset_search`) is unchanged.
@@ -262,4 +267,5 @@ A dataset id the token's user may not search comes back as a failed entry with
    `cross-dataset-discovery-api`, so that the service can search CDD with it?
 6. **In-dataset discovery**: does `in-data-explore` stay for the cases it already handles,
    or does the chat orchestrator replace it for all questions? For now the service
-   calls IDD's weather agent itself when ERA5-Land is the only dataset.
+   sends ERA5-Land-only questions to IDD's weather agent itself, as an Analytical
+   Pattern through DMM (`POST /api/v1/in-dataset-discovery/explore`).

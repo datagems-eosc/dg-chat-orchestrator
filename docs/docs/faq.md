@@ -3,7 +3,15 @@
 **Is this the orchestration that will run as an Analytical Pattern in DMM?**
 No. It is a separate service for the question flow, so the chat can answer questions now.
 If the flow later becomes an Analytical Pattern executed by DMM, the agent and its tools
-can move with it.
+can move with it. Questions on ERA5-Land alone already run as an Analytical Pattern
+through DMM, which calls in-dataset discovery, runs the query and keeps the AP in its AP
+log.
+
+**Why does an ERA5-Land question take longer?**
+DMM runs in-dataset discovery's weather agent (25 to 45 s on dev), then the query again
+to store its result, and it runs one query at a time for the whole platform. A question
+on ERA5-Land alone that is not about the weather currently ends in a timeout: see the
+known issue in [API Overview](api-overview.md#timing).
 
 **Why does it call DMM and not MoMa directly?**
 DMM is the platform's entry point to MoMa and offers the profile as Croissant
